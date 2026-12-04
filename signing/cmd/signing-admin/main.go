@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	account "github.com/scaleway/scaleway-sdk-go/api/account/v3"
 	function "github.com/scaleway/scaleway-sdk-go/api/function/v1beta1"
@@ -283,16 +284,26 @@ func runDeploy(ctx context.Context, src string, keys pubkeys.Dir, local bool, ve
 	if err != nil {
 		return err
 	}
-	for _, fn := range fns {
+	return eachFunction(fns, func(fn *function.Function) error {
 		fmt.Printf("deploying %s %s to %s\n", v, runtime, fn.Name)
 		if err := d.Deploy(ctx, fn, zip, v, runtime); err != nil {
 			return err
 		}
-		if _, err := d.WaitReady(ctx, fn.ID); err != nil {
-			return err
-		}
+		_, err := d.WaitReady(ctx, fn.ID)
+		return err
+	})
+}
+
+// eachFunction runs f for each function at once, and returns their errors.
+// A function's build does not wait for another's.
+func eachFunction(fns []*function.Function, f func(*function.Function) error) error {
+	errs := make([]error, len(fns))
+	var wg sync.WaitGroup
+	for i, fn := range fns {
+		wg.Go(func() { errs[i] = f(fn) })
 	}
-	return nil
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // Secret variables made from the Sentry DSN.
@@ -329,7 +340,7 @@ func runTelemetry(ctx context.Context, off bool) error {
 	}
 	d := deploy.New(c, kms.Region)
 	d.Say = step
-	for _, fn := range fns {
+	return eachFunction(fns, func(fn *function.Function) error {
 		secrets := map[string]*string{
 			otlpEndpointVar: value(cfg.OTLPEndpoint),
 			otlpHeadersVar:  value(cfg.OTLPHeaders),
@@ -345,11 +356,9 @@ func runTelemetry(ctx context.Context, off bool) error {
 		if err := d.SetSecrets(ctx, fn, secrets); err != nil {
 			return err
 		}
-		if _, err := d.WaitReady(ctx, fn.ID); err != nil {
-			return err
-		}
-	}
-	return nil
+		_, err := d.WaitReady(ctx, fn.ID)
+		return err
+	})
 }
 
 // readDSN reads one line from standard input, without echo on a terminal.

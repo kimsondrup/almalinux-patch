@@ -78,9 +78,10 @@ func (f *Functions) Deploy(ctx context.Context, fn *function.Function, zip []byt
 		env = map[string]string{}
 	}
 	env[VersionVar] = version
-	f.say("%s: setting %s=%s and runtime %s, then waiting for the build that starts", fn.Name, VersionVar, version, runtime)
+	f.say("%s: setting %s=%s and runtime %s, uploading the code and building it", fn.Name, VersionVar, version, runtime)
 	// Runtime, privacy and HTTP option have no "unchanged" value in the
-	// SDK, so they are always sent.
+	// SDK, so they are always sent. Without Redeploy false, the update
+	// would build the old code, and the deploy below build again.
 	_, err := f.API.UpdateFunction(&function.UpdateFunctionRequest{
 		Region:               f.Region,
 		FunctionID:           fn.ID,
@@ -88,14 +89,11 @@ func (f *Functions) Deploy(ctx context.Context, fn *function.Function, zip []byt
 		Runtime:              function.FunctionRuntime(runtime),
 		Privacy:              fn.Privacy,
 		HTTPOption:           fn.HTTPOption,
+		Redeploy:             scw.BoolPtr(false),
 	}, scw.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("updating %s: %w", fn.Name, err)
 	}
-	if err := f.settle(ctx, fn); err != nil {
-		return err
-	}
-	f.say("%s: uploading the code and building it", fn.Name)
 	up, err := f.API.GetFunctionUploadURL(&function.GetFunctionUploadURLRequest{
 		Region: f.Region, FunctionID: fn.ID, ContentLength: uint64(len(zip)),
 	}, scw.WithContext(ctx))
@@ -128,25 +126,6 @@ func (f *Functions) Deploy(ctx context.Context, fn *function.Function, zip []byt
 		return fmt.Errorf("uploading the code of %s: %s", fn.Name, resp.Status)
 	}
 	return f.Redeploy(ctx, fn.ID)
-}
-
-// settle waits until fn is in no transient state, whatever the outcome; an
-// update can start a build of its own.
-func (f *Functions) settle(ctx context.Context, fn *function.Function) error {
-	start := time.Now()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(f.Pause):
-	}
-	interval, timeout := 5*time.Second, f.Timeout
-	now, err := f.API.WaitForFunction(&function.WaitForFunctionRequest{
-		Region: f.Region, FunctionID: fn.ID, Timeout: &timeout, RetryInterval: &interval,
-	}, scw.WithContext(ctx))
-	if err == nil {
-		f.say("%s: %s after %s", fn.Name, now.Status, time.Since(start).Round(time.Second))
-	}
-	return err
 }
 
 // Redeploy builds and deploys fn's current code and settings again,
@@ -188,15 +167,15 @@ func (f *Functions) WaitReady(ctx context.Context, id string) (*function.Functio
 }
 
 // SetSecrets sets fn's secret variables in secrets, deleting those whose
-// value is nil, and starts a build so they apply. Other variables and
-// secrets stay as they are. Wait for the build with WaitReady. The values
-// never appear in an error.
+// value is nil; the update starts the build that applies them. Other
+// variables and secrets stay as they are. Wait for the build with
+// WaitReady. The values never appear in an error.
 func (f *Functions) SetSecrets(ctx context.Context, fn *function.Function, secrets map[string]*string) error {
 	var list []*function.Secret
 	for _, k := range slices.Sorted(maps.Keys(secrets)) {
 		list = append(list, &function.Secret{Key: k, Value: secrets[k]})
 	}
-	f.say("%s: setting the secrets, then waiting for the build that starts", fn.Name)
+	f.say("%s: setting the secrets and building it", fn.Name)
 	_, err := f.API.UpdateFunction(&function.UpdateFunctionRequest{
 		Region:                     f.Region,
 		FunctionID:                 fn.ID,
@@ -208,9 +187,5 @@ func (f *Functions) SetSecrets(ctx context.Context, fn *function.Function, secre
 	if err != nil {
 		return fmt.Errorf("setting the secrets of %s: %w", fn.Name, err)
 	}
-	if err := f.settle(ctx, fn); err != nil {
-		return err
-	}
-	f.say("%s: building it again", fn.Name)
-	return f.Redeploy(ctx, fn.ID)
+	return nil
 }

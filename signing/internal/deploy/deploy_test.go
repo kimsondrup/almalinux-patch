@@ -86,15 +86,16 @@ func TestDeploy(t *testing.T) {
 	}
 
 	const p = "/functions/v1beta1/regions/fr-par/functions/fn"
-	if want := []string{"PATCH " + p, "GET " + p, "GET " + p + "/upload-url", "PUT /upload", "POST " + p + "/deploy"}; !slices.Equal(f.calls, want) {
+	if want := []string{"PATCH " + p, "GET " + p + "/upload-url", "PUT /upload", "POST " + p + "/deploy"}; !slices.Equal(f.calls, want) {
 		t.Errorf(`calls
  got %q
 want %q`, f.calls, want)
 	}
 	// The other variables stay, and the secrets are not sent at all, so
-	// they stay too.
-	got, _ := json.Marshal(map[string]any{"env": f.update["environment_variables"], "runtime": f.update["runtime"], "secrets": f.update["secret_environment_variables"]})
-	if want := `{"env":{"CODE_VERSION":"1.0.1","KEEP":"kept"},"runtime":"go126","secrets":null}`; string(got) != want {
+	// they stay too. The update builds nothing: the deploy builds once,
+	// with the new code and settings.
+	got, _ := json.Marshal(map[string]any{"env": f.update["environment_variables"], "runtime": f.update["runtime"], "secrets": f.update["secret_environment_variables"], "redeploy": f.update["redeploy"]})
+	if want := `{"env":{"CODE_VERSION":"1.0.1","KEEP":"kept"},"redeploy":false,"runtime":"go126","secrets":null}`; string(got) != want {
 		t.Errorf(`UpdateFunction
  got %s
 want %s`, got, want)
@@ -128,9 +129,8 @@ func TestDeployUploadFails(t *testing.T) {
 	}
 }
 
-// TestDeploySaysItsSteps checks that Deploy tells a person watching each
-// step and how the wait for the build its update started ended: the wait
-// prints nothing of its own and can take minutes.
+// TestDeploySaysItsSteps checks that Deploy tells a person watching what
+// it does: the build that follows takes minutes.
 func TestDeploySaysItsSteps(t *testing.T) {
 	f := newFake(t)
 	d := f.functions(t)
@@ -141,13 +141,35 @@ func TestDeploySaysItsSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"signer: setting CODE_VERSION=1.0.1 and runtime go126, then waiting for the build that starts",
-		"signer: ready after 0s",
-		"signer: uploading the code and building it",
+		"signer: setting CODE_VERSION=1.0.1 and runtime go126, uploading the code and building it",
 	}
 	if !slices.Equal(said, want) {
 		t.Errorf(`said
  got %q
 want %q`, said, want)
+	}
+}
+
+// TestSetSecrets checks that SetSecrets sends the secrets in one update,
+// whose own build applies them, and starts no second build.
+func TestSetSecrets(t *testing.T) {
+	f := newFake(t)
+	endpoint := "https://example.invalid/otlp"
+	err := f.functions(t).SetSecrets(context.Background(), &function.Function{ID: "fn", Name: "signer"},
+		map[string]*string{"OTEL_EXPORTER_OTLP_ENDPOINT": &endpoint, "OLD": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const p = "/functions/v1beta1/regions/fr-par/functions/fn"
+	if want := []string{"PATCH " + p}; !slices.Equal(f.calls, want) {
+		t.Errorf(`calls
+ got %q
+want %q`, f.calls, want)
+	}
+	got, _ := json.Marshal(map[string]any{"secrets": f.update["secret_environment_variables"], "redeploy": f.update["redeploy"]})
+	if want := `{"redeploy":null,"secrets":[{"key":"OLD","value":null},{"key":"OTEL_EXPORTER_OTLP_ENDPOINT","value":"https://example.invalid/otlp"}]}`; string(got) != want {
+		t.Errorf(`UpdateFunction
+ got %s
+want %s`, got, want)
 	}
 }
