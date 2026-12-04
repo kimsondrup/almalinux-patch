@@ -113,7 +113,12 @@ jobs:
   govulncheck:
     runs-on: ubuntu-24.04
     steps:
+      # The action's own checkout (actions/checkout v6) cannot fetch a
+      # commit of this SHA-256 repository: it makes a SHA-1 one to fetch
+      # into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
         with:
+          repo-checkout: false
           go-version-input: stable
           work-dir: signing
