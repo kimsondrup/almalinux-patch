@@ -23,16 +23,19 @@ alma_minor() {
 # 5.14.0-741.29.1.el9_9 -> el9
 el_major() { local m; m=$(alma_minor "$1"); echo "el${m%%.*}"; }
 
-# The build number that goes into the RPM release: the number of commits that
-# touched the patches, the kmod spec or the module certificate, which every
-# module signature names. It grows whenever one changes, so rebuilt RPMs
-# upgrade the earlier ones. Needs full git history.
-pkgrel() {
+# The number of commits that touched any of the paths given: a release
+# number that grows whenever one of them changes. Needs full git history.
+commits() {
   local n
-  n=$(git -C "$TOP" rev-list --count HEAD -- patches rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der)
-  [[ $n -gt 0 ]] || die "no commit touches patches/, rpm/cachefiles-kmod.spec or keys/kmod-cachefiles-mok.der (shallow clone?)"
+  n=$(git -C "$TOP" rev-list --count HEAD -- "$@")
+  [[ $n -gt 0 ]] || die "no commit touches $* (shallow clone?)"
   echo "$n"
 }
+
+# The build number that goes into the RPM release: it counts the patches, the
+# kmod spec and the module certificate, which every module signature names,
+# so rebuilt RPMs upgrade the earlier ones.
+pkgrel() { commits patches rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der; }
 
 # Name of the GitHub release (and git tag) holding one build: the SRPM's NVR.
 release_tag() { # kver pkgrel

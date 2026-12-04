@@ -160,6 +160,7 @@ the build workflow.
 | vmtest fails | The module does not load under Secure Boot, the patch spec found our module's cache reads denied, or the VM did not boot in time | The job prints the VM's serial console: each spec, the failing one's reason, and the end of the kernel log. The kernel is held back until it passes. |
 | vmtest warns "the patch may no longer be needed" | AlmaLinux's own module of that kernel read from the cache with no denials | AlmaLinux may have taken the fix: look for it in the kernel's changelog (`rpm -q --changelog kernel-core-<version>`). The package was published regardless. |
 | publish warns "did not pass the VM test" | That kernel's vmtest failed or did not run | Fix and rerun; the other kernels were published. |
+| publish: "release kmod-cachefiles-… lists other kernels than the repository has" | Every release of a kernel was deleted, and another kernel joined, so the meta package's release came back to one already out | Commit a change to `rpm/kmod-cachefiles.spec`; its release then grows past every earlier one. |
 | Sentry Crons issue for the redeployer | An update or refresh failed, ran too long, or did not run | Open the linked trace. Common: GitHub's rate limit (retried at the next update run), a release that fails its checks, a failed build (rolled back). |
 | Sentry Crons issue `kmod-cachefiles-redeployer-go-runtime` | Scaleway offers a newer Go runtime, or its key may not list runtimes | The error names the runtime: [raise the go directive](#a-new-go-runtime). A 403 means the redeployer's API key lacks the permission. |
 | A function release is not deployed | Its check failed, or it is not newer | The redeployer's trace or log says which release it skipped and why. |
@@ -171,7 +172,7 @@ the build workflow.
 | What | Where |
 |---|---|
 | Builds, releases, checks | GitHub Actions; the run summary lists warnings |
-| Published packages | GitHub releases `cachefiles-kmod-*`, and the site |
+| Published packages | GitHub releases `cachefiles-kmod-*` and `kmod-cachefiles-*` (the meta package), and the [site](https://kimsondrup.github.io/almalinux-patch/) |
 | Function logs | Scaleway Cockpit, namespace `kmod-cachefiles-signing` |
 | Traces, exported logs, cron monitors | Sentry, with telemetry on |
 | What a function runs | `CODE_VERSION` in its settings, or `GET /` on the signer with a token, which also gives the Go it was built with |
