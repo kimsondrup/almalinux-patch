@@ -75,7 +75,7 @@ person.
 flowchart LR
   new["AlmaLinux publishes<br/>a kernel"] --> plan["build.yml finds it<br/>(at its next scheduled run)"]
   plan --> make["rebuild AlmaLinux's<br/>module source, patch"]
-  make --> rpm["build per architecture,<br/>sign the module"]
+  make --> rpm["build per architecture twice,<br/>sign the module if the same"]
   rpm --> vm["boot it with<br/>Secure Boot"]
   vm --> pub["sign the packages,<br/>release, regenerate Pages"]
   pub --> dnf["dnf on users' machines<br/>installs kernel + module"]

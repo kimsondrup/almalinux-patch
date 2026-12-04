@@ -3,6 +3,7 @@
 //
 //	kmod-sign openpgp [--armor] [-o FILE] [FILE|-]   detached OpenPGP signature (rpm key)
 //	kmod-sign module FILE.ko...                      sign kernel modules in place (module key)
+//	kmod-sign apply SIGNED.ko FILE.ko                put SIGNED in FILE's place if it is FILE, signed
 //	kmod-sign blob --key KEY [-o FILE] FILE          raw RSA signature (release manifests)
 //	kmod-sign verify-blob --key KEY SIG FILE
 //	kmod-sign key-id                                 long ID of the rpm key, for rpmsign
@@ -28,6 +29,7 @@ import (
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -89,6 +91,15 @@ func run(ctx context.Context, cmd string, args []string) error {
 			return errors.New("module: no files")
 		}
 		return signModules(ctx, fs.Args())
+
+	case "apply":
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 2 {
+			return errors.New("usage: apply SIGNED.ko FILE.ko")
+		}
+		return applySignature(fs.Arg(0), fs.Arg(1))
 
 	case "blob":
 		key := fs.String("key", "", "key name")
@@ -216,6 +227,36 @@ func signModules(ctx context.Context, files []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "kmod-sign: signed %s with %s\n", f, cert.Subject.CommonName)
 	}
+	return nil
+}
+
+// applySignature replaces module with signedFile if signedFile holds that
+// module, byte for byte, with a signature by the module certificate in the
+// keys directory. It signs nothing.
+func applySignature(signedFile, module string) error {
+	cert, err := keysDir().Certificate()
+	if err != nil {
+		return err
+	}
+	signed, err := os.ReadFile(signedFile)
+	if err != nil {
+		return err
+	}
+	body, err := modsign.Verify(signed, cert)
+	if err != nil {
+		return fmt.Errorf("%s: %w", signedFile, err)
+	}
+	built, err := os.ReadFile(module)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(built, body) {
+		return fmt.Errorf("%s is not the module signed in %s: SHA-256 %x here, %x signed", module, signedFile, sha256.Sum256(built), sha256.Sum256(body))
+	}
+	if err := replaceFile(module, signed); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "kmod-sign: %s is the module signed in %s, now with its signature\n", module, signedFile)
 	return nil
 }
 

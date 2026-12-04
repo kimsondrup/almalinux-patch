@@ -28,8 +28,12 @@ run, which counts as activity.
 ```mermaid
 flowchart LR
   plan["plan"] --> srpm["srpm<br/>per kernel"]
-  srpm --> rpm["rpm<br/>per kernel and arch"]
-  tools["tools<br/>kmod-sign, test keys"] --> rpm
+  srpm --> module["module, twice<br/>per kernel and arch"]
+  module --> sign["sign<br/>the only module signing"]
+  tools["tools<br/>kmod-sign, test keys"] --> sign
+  sign --> rpm["rpm<br/>per kernel and arch"]
+  srpm --> rpm
+  tools --> rpm
   rpm --> vmtest["vmtest<br/>per kernel, x86_64"]
   tools --> vmtest
   vmtest --> publish["publish<br/>environment: publish"]
@@ -43,7 +47,9 @@ flowchart LR
 | plan | `almalinux:9` | Lists the newest kernels per AlmaLinux release from the vault's source repositories, drops those already released for every architecture, and computes the build number. Outputs the matrices. | [plan.sh](../scripts/plan.sh) |
 | tools | Ubuntu | Builds `kmod-sign` for x86_64 and aarch64, and compiles the [VM specs](testing.md#the-vm-specs). For pull requests and act, also makes throwaway keys. | |
 | srpm | `almalinux:9` | Reconstructs AlmaLinux's module source, proves it, adds the patch, builds the source RPM. | [make-srpm.sh](../scripts/make-srpm.sh) |
-| rpm | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module, signs it through `kmod-sign module`, checks vermagic and signature, installs it next to the real kernel packages and checks which module modprobe resolves. | [build-rpm.sh](../scripts/build-rpm.sh), [ci-signing.sh](../scripts/ci-signing.sh) |
+| module | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module, unsigned, without an OIDC token; two jobs per kernel and architecture. | [build-rpm.sh](../scripts/build-rpm.sh) (`MODULE_OUT`) |
+| sign | Ubuntu, no container | Signs each module whose two builds are byte for byte the same through `kmod-sign module`, and no other. Builds nothing. | [sign-modules.sh](../scripts/sign-modules.sh), [ci-signing.sh](../scripts/ci-signing.sh) |
+| rpm | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module once more, without an OIDC token; `kmod-sign apply` puts the signed module in its place only if it is this build's module; checks vermagic and signature, installs the package next to the real kernel packages and checks which module modprobe resolves. | [build-rpm.sh](../scripts/build-rpm.sh) (`KMOD_SIGNED_MODULE`) |
 | vmtest | Ubuntu with KVM | For each kernel whose x86_64 package this run built: boots the kernel with it in an AlmaLinux VM with Secure Boot on, and runs the VM specs there, the patch's among them. Records a pass marker. | [vm-test.sh](../scripts/vm-test.sh), [vm-guest.sh](../scripts/vm-guest.sh) |
 | vm | Ubuntu | The VM test's one result, for the ruleset to require: passes if every kernel planned for the VM test passed it, or none was planned. | |
 | publish | `almalinux:9`, environment `publish` | Drops kernels without a VM pass, signs packages, uploads releases, regenerates the repository and signs its repodata. | [publish.sh](../scripts/publish.sh) |
@@ -53,8 +59,10 @@ Jobs pass their results as artifacts:
 
 | Artifact | From | To |
 |---|---|---|
-| `tools` | tools | rpm, vmtest, publish |
-| `srpm-<kernel>` | srpm | rpm |
+| `tools` | tools | sign, rpm, vmtest, publish |
+| `srpm-<kernel>` | srpm | module, rpm |
+| `module-<kernel>-<arch>-<build>` | module | sign |
+| `signed` | sign | rpm |
 | `rpm-<kernel>-<arch>` | rpm | vmtest (x86_64), publish |
 | `vmtest-<kernel>` | vmtest | publish |
 | Pages artifact | publish | deploy |
@@ -63,8 +71,11 @@ Jobs pass their results as artifacts:
 
 The workflow publishes what it can prove and holds back the rest:
 
-- A failed source RPM only stops that kernel; the rpm jobs for other
-  kernels still run (`fail-fast: false`, `!cancelled()` conditions).
+- A failed source RPM only stops that kernel; the jobs for other kernels
+  still run (`fail-fast: false`, `!cancelled()` conditions).
+- A module whose two builds differ, or that only one build made, is not
+  signed: the sign job fails, and that kernel and architecture is not
+  packaged.
 - A kernel this run VM-tested without a pass is held back. The publish job
   removes its packages with a warning and publishes the others.
 - A kernel whose x86_64 package was released in an earlier run is not booted
@@ -77,20 +88,30 @@ The workflow publishes what it can prove and holds back the rest:
 
 ## Signing in the pipeline
 
-No job holds a private key. The rpm jobs ask the signer for the `module`
+No job holds a private key. The sign job asks the signer for the `module`
 key's signature, the publish job for the `rpm` key's, each with its own
-GitHub OIDC token. The signer only accepts the publish job's token for the
+GitHub OIDC token. The signer signs a digest without seeing what it is, so
+whatever runs in a job that can get a token can have anything signed with
+that job's key. The sign job therefore builds nothing: only GitHub's runner,
+the artifact actions and kmod-sign run in it, and it signs only modules that
+two token-less jobs built the same. The signer only accepts the publish job's token for the
 `rpm` key because that job runs in the `publish` environment, which only
 `main` may use. See [Signing](signing.md#who-may-sign-with-which-key).
 
 ```mermaid
 sequenceDiagram
+  participant mod as two module jobs
+  participant sign as sign job
   participant rpm as rpm job
   participant pub as publish job
   participant signer as signer
-  rpm->>signer: module key: cachefiles.ko digest
-  signer-->>rpm: signature
-  Note over rpm: PKCS7 appended to the module,<br/>checked against the keys/ certificate
+  mod->>sign: cachefiles.ko, built twice
+  Note over sign: both builds the same, byte for byte
+  sign->>signer: module key: cachefiles.ko digest
+  signer-->>sign: signature
+  Note over sign: PKCS7 appended to the module,<br/>checked against the keys/ certificate
+  sign->>rpm: the signed module
+  Note over rpm: built once more: the same module,<br/>so the signed one goes in the package
   pub->>signer: rpm key: each package header digest
   signer-->>pub: signature
   pub->>signer: rpm key: repomd.xml digest

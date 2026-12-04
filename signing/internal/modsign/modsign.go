@@ -15,6 +15,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -41,6 +42,47 @@ const idPKCS7 = 2
 
 // Signed reports whether module already ends with a signature.
 func Signed(module []byte) bool { return bytes.HasSuffix(module, []byte(Magic)) }
+
+// Verify checks that signed is a module with one signature as Sign makes it,
+// naming cert and made with cert's key, and returns the module without it.
+func Verify(signed []byte, cert *x509.Certificate) ([]byte, error) {
+	if !Signed(signed) {
+		return nil, errors.New("modsign: the module is not signed")
+	}
+	rest := signed[:len(signed)-len(Magic)]
+	if len(rest) < 12 {
+		return nil, errors.New("modsign: no struct module_signature")
+	}
+	trailer := rest[len(rest)-12:]
+	sigLen := int(binary.BigEndian.Uint32(trailer[8:]))
+	if trailer[2] != idPKCS7 || sigLen > len(rest)-12 {
+		return nil, errors.New("modsign: not a PKCS#7 module signature")
+	}
+	module := rest[:len(rest)-12-sigLen]
+	p7, err := pkcs7.Parse(rest[len(module) : len(rest)-12])
+	if err != nil {
+		return nil, fmt.Errorf("modsign: %w", err)
+	}
+	if len(p7.Signers) != 1 {
+		return nil, fmt.Errorf("modsign: %d signers, not one", len(p7.Signers))
+	}
+	si := p7.Signers[0]
+	if len(si.AuthenticatedAttributes) != 0 || !si.DigestAlgorithm.Algorithm.Equal(pkcs7.OIDDigestAlgorithmSHA256) {
+		return nil, errors.New("modsign: not a SHA-256 signature without signed attributes")
+	}
+	if !bytes.Equal(si.IssuerAndSerialNumber.IssuerName.FullBytes, cert.RawIssuer) || si.IssuerAndSerialNumber.SerialNumber.Cmp(cert.SerialNumber) != 0 {
+		return nil, fmt.Errorf("modsign: the signature does not name the certificate %q", cert.Subject)
+	}
+	pub, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		return nil, errors.New("modsign: the certificate's key is not RSA")
+	}
+	digest := sha256.Sum256(module)
+	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], si.EncryptedDigest); err != nil {
+		return nil, fmt.Errorf("modsign: the signature is not by the certificate's key: %w", err)
+	}
+	return module, nil
+}
 
 // Sign returns module with a signature by signer appended. cert identifies
 // the key (issuer and serial number), as the kernel looks it up.
