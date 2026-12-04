@@ -4,12 +4,15 @@
 # packages and check that modprobe resolves cachefiles to the patched module.
 #
 # Usage: build-rpm.sh <cachefiles-kmod .src.rpm> <output dir>
-# Env (optional, for Secure Boot), either
+# Env (optional, for Secure Boot), one of
+#   KMOD_SIGNED_MODULE, with KMOD_SIGN and KMOD_SIGN_KEYS  a signed copy of the
+#     module this build makes, which kmod-sign apply puts in its place
 #   KMOD_SIGN (and the variables in lib.sh: signing_setup)  sign with kmod-sign;
 #     the signature must be by the certificate in $KMOD_SIGN_KEYS
 #   MODULE_SIGNING_KEY and MODULE_SIGNING_CERT  a PEM private key and
 #     certificate, for the kernel's sign-file
 # Without them the module is not signed.
+#   MODULE_OUT  copy the module there and stop before the install test
 #
 # Runs on AlmaLinux 9 (or a container of it) as root, with rpm-build, cpio,
 # gcc, make, elfutils-libelf-devel and kmod installed. The test installs
@@ -33,9 +36,17 @@ install_kernel_devel "$kver" "$arch"
 
 sign_args=()
 mok=
-if signing_setup; then
+if [[ -n ${KMOD_SIGNED_MODULE:-} ]]; then
+  # build.yml signs modules in a job that builds nothing (sign-modules.sh):
+  # the package gets the signed module only if this build made that module.
+  [[ -f $KMOD_SIGNED_MODULE ]] || die "$KMOD_SIGNED_MODULE is missing: the module was not signed"
+  [[ -x ${KMOD_SIGN:-} ]] || die "KMOD_SIGNED_MODULE needs KMOD_SIGN, the kmod-sign that checks it"
+  export KMOD_SIGN_KEYS=${KMOD_SIGN_KEYS:-$TOP/keys}
   mok=$KMOD_SIGN_KEYS/kmod-cachefiles-mok.der
-  [[ -f $mok ]] || die "$mok is missing (signing-admin export-keys, or kmod-sign init-local)"
+  sign_args=(--define "kmod_sign_cmd $KMOD_SIGN apply $(realpath "$KMOD_SIGNED_MODULE")")
+  log "Putting in the module signed in $KMOD_SIGNED_MODULE, if this build made it"
+elif signing_setup; then
+  mok=$KMOD_SIGN_KEYS/kmod-cachefiles-mok.der
   sign_args=(--define "kmod_sign_cmd $KMOD_SIGN module")
   log "Signing the module with kmod-sign (${KMOD_SIGNER_URL:-throwaway keys in $KMOD_SIGN_LOCAL_KEYS})"
 elif [[ -n ${MODULE_SIGNING_KEY:-} && -n ${MODULE_SIGNING_CERT:-} ]]; then
@@ -47,6 +58,7 @@ elif [[ -n ${MODULE_SIGNING_KEY:-} && -n ${MODULE_SIGNING_CERT:-} ]]; then
 else
   log "Neither KMOD_SIGN nor MODULE_SIGNING_KEY/MODULE_SIGNING_CERT set: the module will not be signed"
 fi
+[[ -z $mok || -f $mok ]] || die "$mok is missing (signing-admin export-keys, or kmod-sign init-local)"
 
 mkdir -p "$outdir"
 rpmbuild --rebuild --quiet \
@@ -80,6 +92,14 @@ if [[ -n $mok ]]; then
     die "module signed by '$(modinfo -F signer "$ko")' $got, not by $mok: '$cn' $want"
 fi
 modinfo "$ko" | grep -E '^(filename|vermagic|srcversion|depends|signer|sig_key|sig_hashalgo):' >&2
+
+# build.yml's module jobs build each module twice for the sign job; the job
+# that packages the signed module runs the install test.
+if [[ -n ${MODULE_OUT:-} ]]; then
+  install -D -m 0644 "$ko" "$MODULE_OUT"
+  log "The module is in $MODULE_OUT"
+  exit 0
+fi
 
 # --- install test ------------------------------------------------------------
 # Install the AlmaLinux kernel packages without their scriptlets (no

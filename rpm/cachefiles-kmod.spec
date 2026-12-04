@@ -89,7 +89,9 @@ loaded instead of the cachefiles.ko in kernel-modules-core.
 %autosetup -p1 -n cachefiles-%{kver}
 
 %build
-%make_build -C %{kdir} M=$PWD/fs/cachefiles modules
+# Without the prefix map, the build directory would be in the module's
+# source file names, and two builds of the same source would differ.
+%make_build -C %{kdir} M=$PWD/fs/cachefiles KCFLAGS="-ffile-prefix-map=$PWD/=" modules
 
 %install
 install -D -m 0644 fs/cachefiles/cachefiles.ko %{buildroot}%{moddir}/cachefiles.ko

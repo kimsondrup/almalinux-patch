@@ -46,7 +46,8 @@ push, without path filters, so the ruleset can require it.
 | `otlpproxy` | Strangers and invalid tokens never reach Sentry or the export; only the content type and encoding, Sentry's header and the user agent go upstream; Sentry's answer is filtered; configuration errors never repeat secrets. |
 | `internal/ghtoken` | Forged keys, wrong issuer, audience, expiry and algorithm are refused; no claim or header in a token makes it fetch any URL; the key set is fetched at most once a minute; the job's ID is read whether it is a string or a number. |
 | `internal/policy` | The claim rules and the key table. |
-| `internal/modsign`, `internal/pgp` | Module signatures (PKCS#7 layout, parameters, no signed attributes), the certificate, OpenPGP keys and signatures. |
+| `internal/modsign`, `internal/pgp` | Module signatures (PKCS#7 layout, parameters, no signed attributes) and their verification, the certificate, OpenPGP keys and signatures. |
+| `cmd/kmod-sign` | `apply` puts a signed module in place only if it is the module built here, signed with the module certificate; a module signed by another key or for another build is left alone. |
 | `internal/release`, `internal/ghrelease` | Manifest signatures, tampering, size limits, version order; release downloads and asset names. |
 | `redeployer` | Update, skip, rollback, catch-up, refresh and manual deploy decisions; the Go runtime check (versions compared as versions, beta runtimes ignored); check-ins and traces of a run. |
 | `internal/bundle` | The function zip is reproducible and holds only what the handlers need; the `go` directive maps to a supported Scaleway runtime. |

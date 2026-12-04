@@ -60,7 +60,8 @@ Only these can make the signer sign:
 | Another repository, also of the same owner, or a recreated one with the same name | No | Repository and owner are matched by numeric ID. |
 | A self-hosted runner | No | `runner_environment` must be `github-hosted`. |
 | A reusable workflow from elsewhere | No | `job_workflow_ref` must equal `workflow_ref`. |
-| Another job of `build.yml` on `main` | `module` key only | The `rpm` key needs the `publish` environment. |
+| Another job of `build.yml` on `main` | `module` key only | The `rpm` key needs the `publish` environment. Only the sign job and the publish job get `id-token: write`. |
+| Code running inside a job that signs: an action, the runner, a package or script it runs | Yes, with that job's key | The signer sees only a digest, so it cannot tell what it signs. For modules, the jobs that build get no token, and the sign job runs only GitHub's runner, the artifact actions and kmod-sign, and signs a module only if two builds of it are the same. The publish job, which signs packages and repodata, still runs AlmaLinux and EPEL packages, `createrepo_c` and `rpmsign` while it can get a token. |
 | The GitHub Pages deploy job | No | Its environment, `github-pages`, is in no rule. |
 | A leaked `GITHUB_TOKEN` or personal access token | No signature | It cannot mint OIDC tokens. With write access it could upload release assets, but not sign them: dnf checks package and repodata signatures, the redeployer the manifest signature. |
 | Someone who can merge to `main` | Yes, `module` and `rpm` and `release` | This is the design: merged code is trusted. With no required approvals, that is anyone with write access who gets the checks to pass. |

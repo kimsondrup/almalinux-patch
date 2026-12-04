@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/binary"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,5 +104,45 @@ func TestSign(t *testing.T) {
 	}
 	if _, err := Sign(module, c, testkeys.Signer("rpm")); err == nil {
 		t.Fatal("signed with a key that does not match the certificate")
+	}
+}
+
+func TestVerify(t *testing.T) {
+	module := []byte("\x7fELF pretend kernel module")
+	c := cert(t, "module")
+	signed, err := Sign(module, c, testkeys.Signer("module"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Verify(signed, c)
+	if err != nil {
+		t.Fatalf("a module Sign signed does not verify: %v", err)
+	}
+	if !bytes.Equal(got, module) {
+		t.Fatalf("Verify returned %q, want the module %q", got, module)
+	}
+
+	tampered := bytes.Clone(signed)
+	tampered[5] ^= 1
+	if _, err := Verify(tampered, c); err == nil || !strings.Contains(err.Error(), "not by the certificate's key") {
+		t.Errorf("a changed module: error %v, want the signature refused", err)
+	}
+
+	other := cert(t, "rpm")
+	byOther, err := Sign(module, other, testkeys.Signer("rpm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(byOther, c); err == nil || !strings.Contains(err.Error(), "does not name the certificate") {
+		t.Errorf("a signature by another certificate: error %v, want it refused", err)
+	}
+
+	if _, err := Verify(module, c); err == nil || !strings.Contains(err.Error(), "not signed") {
+		t.Errorf("an unsigned module: error %v, want it refused as unsigned", err)
+	}
+	long := bytes.Clone(signed)
+	binary.BigEndian.PutUint32(long[len(long)-len(Magic)-4:], uint32(len(long)))
+	if _, err := Verify(long, c); err == nil || !strings.Contains(err.Error(), "not a PKCS#7 module signature") {
+		t.Errorf("a signature longer than the file: error %v, want it refused", err)
 	}
 }

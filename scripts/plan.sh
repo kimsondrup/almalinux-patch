@@ -6,6 +6,8 @@
 #   pkgrel=<build number>
 #   srpm=["<kver>", ...]                               source RPMs to build
 #   rpm={"include":[{"kver":..,"arch":..,"runner":..}]} binary RPMs to build
+#   module={"include":[{.., "build":1}, {.., "build":2}]} the module of each,
+#                                                      built twice
 #   count=<number of binary RPMs to build>
 #   vmtest=["<kver>", ...]                             kernels whose x86_64 RPM
 #                                                      is built, for the VM test
@@ -96,5 +98,6 @@ rpm_json=$(printf '%s\n' "${rpms[@]}" | jq -cs '{include: .}')
 echo "pkgrel=$pkgrel"
 echo "srpm=$srpm_json"
 echo "rpm=$rpm_json"
+echo "module=$(jq -c '{include: [.include[] | (. + {build: 1}), (. + {build: 2})]}' <<<"$rpm_json")"
 echo "count=${#rpms[@]}"
 echo "vmtest=$(jq -cn '$ARGS.positional' --args "${vmtests[@]}")"

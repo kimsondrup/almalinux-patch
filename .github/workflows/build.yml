@@ -15,10 +15,13 @@ name: build
 # main ruleset can require the vm job: no change, Renovate's included, merges
 # unless the newest kernel's module builds and passes the VM test.
 #
-# Signing (docs/signing.md): no key is in GitHub. The rpm jobs sign the
-# module and the publish job the packages and repodata through the signer
+# Signing (docs/signing.md): no key is in GitHub. The sign job signs the
+# modules and the publish job the packages and repodata through the signer
 # function, which checks each job's OIDC token against
-# signing/internal/policy: that says which job may sign with which key.
+# signing/internal/policy: that says which job may sign with which key. The
+# sign job builds nothing, and signs a module only if two module jobs, which
+# get no token, built it byte for byte the same; the rpm jobs build it a
+# third time and package the signed module only if it is theirs.
 
 on:
   schedule:
@@ -54,6 +57,7 @@ jobs:
       pkgrel: ${{ steps.plan.outputs.pkgrel }}
       srpm: ${{ steps.plan.outputs.srpm }}
       rpm: ${{ steps.plan.outputs.rpm }}
+      module: ${{ steps.plan.outputs.module }}
       count: ${{ steps.plan.outputs.count }}
       vmtest: ${{ steps.plan.outputs.vmtest }}
     steps:
@@ -144,9 +148,76 @@ jobs:
           path: out/*.src.rpm
           if-no-files-found: error
 
-  rpm:
-    needs: [plan, tools, srpm]
+  # Each module twice, in jobs of its own and without an OIDC token: the sign
+  # job compares the two.
+  module:
+    needs: [plan, srpm]
     # build what we can even if some source RPMs failed
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0' }}
+    name: module ${{ matrix.kver }} ${{ matrix.arch }} (${{ matrix.build }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.module) }}
+    runs-on: ${{ matrix.runner }}
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install rpm-build cpio gcc make elfutils-libelf-devel kmod
+          if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: srpm-${{ matrix.kver }}
+          path: srpm
+      - name: Build the module
+        env:
+          MODULE_OUT: module/cachefiles.ko
+        run: scripts/build-rpm.sh srpm/*.src.rpm out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-${{ matrix.kver }}-${{ matrix.arch }}-${{ matrix.build }}
+          path: module
+          if-no-files-found: error
+
+  # The one job that signs modules, and it runs no build: GitHub's runner,
+  # kmod-sign and the artifact actions are all that run while it can get an
+  # OIDC token. It signs a module only if both its builds made the same one
+  # (scripts/sign-modules.sh).
+  sign:
+    needs: [plan, tools, module]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && needs.plan.outputs.count != '0' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # the signer signs the modules for this job (not for pull requests)
+    steps:
+      - name: Install tools (act runs this job in almalinux:9)
+        if: env.ACT
+        run: dnf -y -q install tar gzip git-core diffutils && dnf -y -q module install nodejs:24/minimal
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tools
+          path: /tmp/tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: module-*
+          path: modules
+      - name: Set up signing
+        run: scripts/ci-signing.sh /tmp/tools >> "$GITHUB_ENV"
+      - name: Sign the modules both builds made the same
+        run: scripts/sign-modules.sh modules signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: signed
+          path: signed
+          if-no-files-found: error
+
+  rpm:
+    needs: [plan, tools, srpm, sign]
+    # package what was signed even if other modules were not
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && needs.plan.outputs.count != '0' }}
     name: rpm ${{ matrix.kver }} ${{ matrix.arch }}
     strategy:
@@ -154,9 +225,6 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.rpm) }}
     runs-on: ${{ matrix.runner }}
     container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
-    permissions:
-      contents: read
-      id-token: write # the signer signs the module for this job (not for pull requests)
     steps:
       - name: Install tools
         run: |
@@ -171,9 +239,15 @@ jobs:
         with:
           name: tools
           path: /tmp/tools
-      - name: Set up signing
-        run: scripts/ci-signing.sh /tmp/tools >> "$GITHUB_ENV"
-      - name: Build and test the RPM
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: signed
+      - name: Set up the signature check
+        run: scripts/ci-signing.sh /tmp/tools check >> "$GITHUB_ENV"
+      - name: Build the RPM with the signed module, and test it
+        env:
+          KMOD_SIGNED_MODULE: signed/${{ matrix.kver }}-${{ matrix.arch }}.ko
         run: scripts/build-rpm.sh srpm/*.src.rpm out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -153,9 +153,10 @@ the build workflow.
 | srpm: the patch does not apply | AlmaLinux changed `fs/cachefiles`, maybe with the fix | Check the kernel's changelog. With the fix: [retire](#retiring-the-repository). Otherwise refresh the patch. |
 | srpm: `srcversion` differs from AlmaLinux's | The reconstruction misses an AlmaLinux patch or applies one wrongly | Compare make-srpm.sh's patch handling with that kernel's `kernel.spec`. |
 | srpm: signature check of the source RPM fails | A broken or changed download | Rerun; if it persists, do not work around it. |
-| rpm: 401 from the signer | No token: the job lacks `id-token: write`, or `SIGNER_URL` is wrong | Check the job's permissions and config.env. |
-| rpm or publish: 403 from the signer | The policy refused the job: not `main`, wrong workflow or environment, or another event | The answer says which claim; the signer's log (Cockpit, and Sentry with telemetry) shows all claims. |
+| sign: 401 from the signer | No token: the job lacks `id-token: write`, or `SIGNER_URL` is wrong | Check the job's permissions and config.env. |
+| sign or publish: 403 from the signer | The policy refused the job: not `main`, wrong workflow or environment, or another event | The answer says which claim; the signer's log (Cockpit, and Sentry with telemetry) shows all claims. |
 | 502 from the signer | Key Manager refused or failed | The signer's log; check the API key (`setup` reports it) and the key's state. |
+| sign: "the two builds made different modules" | The module build is not reproducible: something in it depends on the job, such as a path, a time or a package installed between the two builds; or one build job was tampered with | Download both `module-*` artifacts and compare them (`cmp -l`); the bytes that differ, mapped to ELF sections, show what. |
 | vmtest fails | The module does not load under Secure Boot, the patch spec found our module's cache reads denied, or the VM did not boot in time | The job prints the VM's serial console: each spec, the failing one's reason, and the end of the kernel log. The kernel is held back until it passes. |
 | vmtest warns "the patch may no longer be needed" | AlmaLinux's own module of that kernel read from the cache with no denials | AlmaLinux may have taken the fix: look for it in the kernel's changelog (`rpm -q --changelog kernel-core-<version>`). The package was published regardless. |
 | publish warns "did not pass the VM test" | That kernel's vmtest failed or did not run | Fix and rerun; the other kernels were published. |

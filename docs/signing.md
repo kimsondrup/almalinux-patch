@@ -55,7 +55,7 @@ and then:
 
 | Key | Workflow | Environment | The job |
 |---|---|---|---|
-| `module` | `build.yml` | none | rpm, one per kernel and architecture |
+| `module` | `build.yml` | none | sign: it builds nothing, and signs only the modules that two token-less module jobs built byte for byte the same |
 | `rpm` | `build.yml` | `publish` | publish |
 | `release` | `release.yml` | none | release |
 
