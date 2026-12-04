@@ -46,6 +46,10 @@ func serveFile(ctx context.Context) {
 
 	Expect(os.WriteFile(exportsFile, []byte(exportDir+" 127.0.0.1(ro,no_subtree_check,fsid=7001)\n"), 0o644)).To(Succeed())
 	run(ctx, "systemctl", "start", "nfs-server")
+	// The server keeps files of the export open for a while after the
+	// export is gone, and the umount above fails meanwhile ("target is
+	// busy", with KVM); stopping it closes them.
+	DeferCleanup(run, "systemctl", "stop", "nfs-server")
 	run(ctx, "exportfs", "-ra")
 	DeferCleanup(func(ctx SpecContext) {
 		Expect(os.Remove(exportsFile)).To(Succeed())
