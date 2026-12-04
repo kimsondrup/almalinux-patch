@@ -12,7 +12,7 @@ flowchart LR
     go["go: gofmt, go mod tidy,<br/>vet, go test"]
     el9["el9: kmod-sign against<br/>AlmaLinux 9's own tools"]
     lint["lint: shellcheck,<br/>actionlint, hygiene"]
-    vuln["govulncheck<br/>(also weekly)"]
+    vuln["govulncheck<br/>(also daily)"]
   end
   subgraph build["every build: build.yml"]
     srpm["make-srpm.sh:<br/>source signature, srcversion,<br/>patch scope"]
@@ -34,7 +34,7 @@ push, without path filters, so the ruleset can require it.
 | `go` | `gofmt`, `go mod tidy -diff`, `go vet`, `go test` in `signing/`; builds kmod-sign and compiles the [el9 specs](#the-el9-specs) into a test binary | yes |
 | `el9` | That binary in `almalinux:9`, which has no Go | yes |
 | `lint` | shellcheck on `scripts/`, actionlint on the workflows, and the [hygiene checks](#the-hygiene-checks) | yes |
-| `govulncheck` | known vulnerabilities in the signing module's dependencies (`signing/` only); weekly as well, so a new one fails the scheduled run | no |
+| `govulncheck` | known vulnerabilities in the signing module's dependencies (`signing/` only); daily as well, so a new one fails the scheduled run | no |
 
 ### Go tests
 

@@ -43,6 +43,18 @@
       enabled: false,
     },
     {
+      // The week's updates come together on Monday mornings (UTC), majors in
+      // a pull request of their own (separateMajorMinor): nobody reads a
+      // bump's upstream code, so the merge is a click, and the wait above is
+      // what protects. An open pull request changes only then, so what the
+      // checks passed is what merges.
+      description: 'One pull request a week, and one for majors',
+      matchPackageNames: ['*'],
+      groupName: 'dependencies',
+      schedule: ['* 0-3 * * 1'],
+      updateNotScheduled: false,
+    },
+    {
       // These run only in the checks workflow, whose jobs get no OIDC token
       // and no secret: the modules of the el9 specs and of the hygiene
       // checks, and the checks workflow's own actions. A cache is the one
@@ -58,6 +70,17 @@
         '.github/workflows/checks.yml',
       ],
       automerge: true,
+    },
+    {
+      // A digest update moves a pin to another commit of the same version: a
+      // moved tag. It has no release date, so the wait above does not hold
+      // it (timestamp-optional): it comes at once and alone, for a person.
+      description: 'A tag moved to another commit, alone and never merged by itself',
+      matchDatasources: ['github-tags'],
+      matchUpdateTypes: ['digest'],
+      groupName: null,
+      schedule: ['at any time'],
+      automerge: false,
     },
   ],
 }
