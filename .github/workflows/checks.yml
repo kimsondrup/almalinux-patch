@@ -1,0 +1,119 @@
+name: checks
+
+# Quick checks on every pull request and push. No path filters, so the
+# main branch ruleset (.github/rulesets/main.json) can require them.
+#
+#   go     the signing module: format, go.mod tidy, vet, tests (including
+#          the reproducible function bundle and its Scaleway runtime).
+#          Also builds kmod-sign and compiles the el9 specs
+#          (signing/test/el9, a module of its own) into a test binary, and
+#          vets the VM specs (test/vm, another), which build.yml runs.
+#   el9    runs that binary in almalinux:9, which has no Go: kmod-sign's
+#          signatures checked by AlmaLinux 9's own rpm, gpg, openssl and the
+#          kernel's sign-file
+#   lint   shellcheck, actionlint, and the repository's own hygiene
+#          (test/hygiene, a module of its own): each skill linked for
+#          Claude Code, its front matter, CLAUDE.md importing AGENTS.md
+#   govulncheck  known vulnerabilities in the signing module's dependencies
+#          (also on the schedule below: a new one fails that run)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: |
+            signing/go.sum
+            signing/test/el9/go.sum
+            test/vm/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build kmod-sign
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/el9/kmod-sign" ./cmd/kmod-sign
+      # gofmt above covers this module too: it walks into nested modules
+      - name: el9 specs
+        working-directory: signing/test/el9
+        run: |
+          go mod tidy -diff
+          go vet -tags el9 ./...
+          CGO_ENABLED=0 go test -c -tags el9 -trimpath -o "$RUNNER_TEMP/el9/el9.test" .
+      # build.yml runs these in its VM test; here they are only compiled
+      - name: VM specs
+        working-directory: test/vm
+        run: |
+          test -z "$(gofmt -l . | tee /dev/stderr)"
+          go mod tidy -diff
+          go vet -tags vm ./...
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: el9
+          path: ${{ runner.temp }}/el9/
+          if-no-files-found: error
+
+  el9:
+    needs: go
+    runs-on: ubuntu-24.04
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: el9
+          path: /tmp/bin
+      - name: Check kmod-sign with AlmaLinux's tools
+        run: |
+          chmod +x /tmp/bin/kmod-sign /tmp/bin/el9.test
+          dnf -y -q install dnf-plugins-core
+          # AlmaLinux's own cachefiles.ko serves as the module to sign
+          (cd /tmp && dnf -q download kernel-modules-core)
+          KMOD_SIGN=/tmp/bin/kmod-sign MODULE_RPM="$(echo /tmp/kernel-modules-core-*.rpm)" \
+            /tmp/bin/el9.test -ginkgo.v
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: test/hygiene/go.sum
+      - name: hygiene
+        working-directory: test/hygiene
+        run: |
+          test -z "$(gofmt -l . | tee /dev/stderr)"
+          go mod tidy -diff
+          go vet ./...
+          go test ./...
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12@sha256:9d36088643581e728c969f35141f88139fec77280b2be23c1f66f8e40e1025e7
+        with:
+          args: -color
+
+  govulncheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
+        with:
+          go-version-input: stable
+          work-dir: signing

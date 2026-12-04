@@ -1,0 +1,12 @@
+out/
+dist/
+site/
+# outputs of the workflows when run locally
+/tools/
+/release/
+/passed/
+/vm-rpm/
+# made by the local instructions in docs/testing.md
+/signing/kmod-sign
+/keys-test/
+/private-test/

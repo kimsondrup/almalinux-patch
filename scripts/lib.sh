@@ -1,0 +1,116 @@
+# shellcheck shell=bash
+# Helpers shared by the build scripts. Source this file; do not run it.
+set -euo pipefail
+shopt -s inherit_errexit extglob
+
+TOP=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=../config.env
+source "$TOP/config.env"
+
+log() { printf '==> %s\n' "$*" >&2; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+# 5.14.0-741.29.1.el9_9 -> 5.14.0
+kbase() { echo "${1%%-*}"; }
+# 5.14.0-741.29.1.el9_9 -> 741.29.1.el9_9
+krel() { echo "${1#*-}"; }
+# 5.14.0-741.29.1.el9_9 -> 9.9, the vault directory the kernel is published in
+alma_minor() {
+  local d=${1##*.el}
+  [[ $d =~ ^[0-9]+_[0-9]+$ ]] || die "cannot tell the AlmaLinux minor release of kernel '$1'"
+  echo "${d/_/.}"
+}
+# 5.14.0-741.29.1.el9_9 -> el9
+el_major() { local m; m=$(alma_minor "$1"); echo "el${m%%.*}"; }
+
+# The build number that goes into the RPM release: the number of commits that
+# touched the patches or the kmod spec. It grows whenever the patch set
+# changes, so rebuilt RPMs upgrade the earlier ones. Needs full git history.
+pkgrel() {
+  local n
+  n=$(git -C "$TOP" rev-list --count HEAD -- patches rpm/cachefiles-kmod.spec)
+  [[ $n -gt 0 ]] || die "no commit touches patches/ or rpm/cachefiles-kmod.spec (shallow clone?)"
+  echo "$n"
+}
+
+# Name of the GitHub release (and git tag) holding one build: the SRPM's NVR.
+release_tag() { # kver pkgrel
+  echo "cachefiles-kmod-$(kbase "$1")-$(krel "$1").$2"
+}
+
+# Binary package name for one kernel, e.g. kmod-cachefiles-5.14.0-741.29.1.el9_9.x86_64
+kmod_name() { # kver arch
+  echo "kmod-cachefiles-$1.$2"
+}
+
+kmod_rpm_file() { # kver arch pkgrel
+  echo "$(kmod_name "$1" "$2")-$(kbase "$1")-$(krel "$1").$3.$2.rpm"
+}
+
+fetch() { # url dest
+  log "Downloading $1"
+  curl -fsSL --retry 5 --retry-connrefused -o "$2" "$1"
+}
+
+# Like fetch, but try each URL in turn; for files that may be in one of
+# several places. Usage: fetch_any dest url...
+fetch_any() {
+  local dest=$1 url
+  shift
+  for url; do
+    if curl -fsSL --retry 5 --retry-connrefused -o "$dest" "$url" 2>/dev/null; then
+      log "Downloaded $url"
+      return 0
+    fi
+  done
+  die "could not download $(basename "$dest") from any of: $*"
+}
+
+# Fail unless the RPM carries a valid AlmaLinux signature.
+check_alma_sig() { # rpm
+  local out
+  rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux*
+  out=$(rpmkeys --checksig "$1") || die "$1: signature check failed: $out"
+  [[ $out == *"signatures OK"* ]] || die "$1: not signed by AlmaLinux: $out"
+  log "$out"
+}
+
+# Download an AlmaLinux binary RPM and check its signature. Binary packages
+# of the current minor release are on repo.almalinux.org only, older ones on
+# the vault only. Prints the local path.
+fetch_alma_rpm() { # repo(BaseOS|AppStream) name kver arch destdir
+  local repo=$1 name=$2 kver=$3 arch=$4 dir=$5 path file
+  path="$(alma_minor "$kver")/$repo/$arch/os/Packages/$name-$kver.$arch.rpm"
+  file="$dir/${path##*/}"
+  fetch_any "$file" "$REPO_URL/$path" "$VAULT_URL/$path"
+  check_alma_sig "$file"
+  echo "$file"
+}
+
+install_kernel_devel() { # kver arch
+  local kver=$1 arch=$2 tmp rpm
+  if [[ -d /usr/src/kernels/$kver.$arch ]]; then return 0; fi
+  tmp=$(mktemp -d)
+  rpm=$(fetch_alma_rpm AppStream kernel-devel "$kver" "$arch" "$tmp")
+  dnf -y -q install "$rpm" >&2
+  rm -rf "$tmp"
+}
+
+# Signing. With KMOD_SIGN set to the kmod-sign binary (signing/cmd/kmod-sign),
+# the module, the packages and the repodata are signed: by the signer
+# function at SIGNER_URL, with the job's GitHub Actions OIDC token, or with
+# throwaway keys in KMOD_SIGN_LOCAL_KEYS (pull requests, act, tests). The
+# public keys are read from KMOD_SIGN_KEYS (default keys/). Returns false when
+# KMOD_SIGN is unset, and fails when it is set but cannot sign.
+signing_setup() {
+  [[ -n ${KMOD_SIGN:-} ]] || return 1
+  [[ -x $KMOD_SIGN ]] || die "KMOD_SIGN=$KMOD_SIGN is not executable"
+  export KMOD_SIGN_KEYS=${KMOD_SIGN_KEYS:-$TOP/keys}
+  if [[ -z ${KMOD_SIGN_LOCAL_KEYS:-} ]]; then
+    export KMOD_SIGNER_URL=${KMOD_SIGNER_URL:-$SIGNER_URL}
+    [[ -n $KMOD_SIGNER_URL ]] || die "KMOD_SIGN is set, but neither SIGNER_URL (config.env) nor KMOD_SIGN_LOCAL_KEYS"
+  fi
+}
+
+# "AB:CD:..." -> "abcd...", to compare key IDs from modinfo and openssl.
+hexid() { tr -d ': \n' | tr 'A-F' 'a-f'; }

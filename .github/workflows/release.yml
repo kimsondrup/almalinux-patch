@@ -1,0 +1,96 @@
+name: signer release
+
+# Releases the signing functions (signing/). When their code on main
+# changes, build the function zip (reproducible), sign its manifest with the
+# release key through the signer (that key never leaves Scaleway either) and
+# publish both as the GitHub release signer-vX.Y.Z. The redeployer function
+# deploys it at its next update run, after checking the signature
+# (signing/redeployer: Crons). A zip identical to the last release's is not
+# released again.
+#
+# The version is the last one with the patch number raised; run it by hand
+# with a version for anything else: gh workflow run release.yml -f version=1.2.0
+
+on:
+  push:
+    branches: [main]
+    paths: [signing/**, keys/release-signing-key.pem, config.env, .github/workflows/release.yml]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, X.Y.Z (default the last one with the patch number raised)
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signer-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the release and its tag
+      id-token: write # the signer signs with the release key for this workflow only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          # No cache: any job on main can write one, and this job signs.
+          cache: false
+      - name: Test
+        working-directory: signing
+        run: go vet ./... && go test ./...
+      - name: Build the functions
+        id: bundle
+        working-directory: signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/signer-v" --jq '.[].ref | ltrimstr("refs/tags/signer-v")' |
+            grep -E '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -1 || true)
+          VERSION=$INPUT_VERSION
+          if [ -z "$VERSION" ]; then
+            if [ -z "$last" ]; then VERSION=1.0.0; else VERSION=$(echo "$last" | awk -F. '{print $1"."$2"."$3+1}'); fi
+          fi
+          go run ./cmd/signing-admin bundle --version "$VERSION" --commit "$GITHUB_SHA" --out ../release
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ -n "$last" ] && [ -z "$INPUT_VERSION" ]; then
+            old=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/signer-v$last/manifest.json" | jq -r .zip.sha256)
+            if [ "$old" = "$(jq -r .zip.sha256 ../release/manifest.json)" ]; then
+              echo "The functions are unchanged since $last: no release" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "unchanged=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Sign the manifest
+        if: steps.bundle.outputs.unchanged != 'true'
+        working-directory: signing
+        run: |
+          . ../config.env
+          [ -n "$SIGNER_URL" ] || { echo "SIGNER_URL is empty in config.env" >&2; exit 1; }
+          go build -o "$RUNNER_TEMP/kmod-sign" ./cmd/kmod-sign
+          export KMOD_SIGN_KEYS=$GITHUB_WORKSPACE/keys
+          KMOD_SIGNER_URL=$SIGNER_URL "$RUNNER_TEMP/kmod-sign" blob --key release -o ../release/manifest.json.sig ../release/manifest.json
+          # what the redeployer will check, against the committed public key
+          "$RUNNER_TEMP/kmod-sign" verify-blob --key release ../release/manifest.json.sig ../release/manifest.json
+      - name: Publish the release
+        if: steps.bundle.outputs.unchanged != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bundle.outputs.version }}
+        run: |
+          {
+            echo "The signing functions (signing/) at $GITHUB_SHA, for Scaleway's $(jq -r .runtime release/manifest.json) runtime."
+            echo
+            echo "The redeployer deploys this release at its next update run, after checking manifest.json.sig with keys/release-signing-key.pem."
+            echo
+            echo '```'
+            cat release/manifest.json
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "signer-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Signing functions $VERSION" --notes-file "$RUNNER_TEMP/notes.md" release/*

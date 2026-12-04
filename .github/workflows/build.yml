@@ -1,0 +1,359 @@
+name: build
+
+# On the schedule below: look for new AlmaLinux kernels, build the patched
+# cachefiles.ko for each one that has no release yet, test it in a VM with
+# Secure Boot, publish the RPMs as a GitHub release and redeploy the dnf
+# repository on GitHub Pages.
+#
+# Pushing a change to patches/ or rpm/cachefiles-kmod.spec raises the build
+# number (scripts/lib.sh: pkgrel), so the newest kernels are rebuilt with it.
+# Every push and manual run redeploys the repository, even with nothing to
+# build, so changes to scripts/publish.sh, keys/ and the kmod-cachefiles
+# package (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*) go out at once.
+# Every pull request builds and tests the newest kernel for x86_64, signs
+# with throwaway keys and publishes nothing. It has no path filter, so the
+# main ruleset can require the vm job: no change, Renovate's included, merges
+# unless the newest kernel's module builds and passes the VM test.
+#
+# Signing (docs/signing.md): no key is in GitHub. The rpm jobs sign the
+# module and the publish job the packages and repodata through the signer
+# function, which checks each job's OIDC token against
+# signing/internal/policy: that says which job may sign with which key.
+
+on:
+  schedule:
+    - cron: '23 5,17 * * *'
+  workflow_dispatch:
+    inputs:
+      kernels:
+        description: Kernel versions to build, space separated (default the newest ones, see config.env)
+        default: ''
+      arches:
+        description: Architectures to build (default ARCHES in config.env)
+        default: ''
+  push:
+    branches: [main]
+    paths: [patches/**, rpm/**, scripts/**, keys/**, config.env, .github/workflows/build.yml]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    permissions:
+      contents: read
+      actions: write # keep the schedule enabled, see the last step
+    outputs:
+      pkgrel: ${{ steps.plan.outputs.pkgrel }}
+      srpm: ${{ steps.plan.outputs.srpm }}
+      rpm: ${{ steps.plan.outputs.rpm }}
+      count: ${{ steps.plan.outputs.count }}
+      vmtest: ${{ steps.plan.outputs.vmtest }}
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install epel-release
+          dnf -y -q install git-core jq gh
+          # act runs JavaScript actions with the container's own node
+          if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number counts commits
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KERNELS: ${{ inputs.kernels }}
+          ARCHES: ${{ inputs.arches || (github.event_name == 'pull_request' && 'x86_64' || '') }}
+          PLAN_ALL: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          PLAN_LIMIT: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: scripts/plan.sh >> "$GITHUB_OUTPUT"
+      # GitHub disables scheduled workflows in repositories without activity
+      # for 60 days. Enabling the workflow through the API counts as activity
+      # (the approach of gautamkrishnar/keepalive-workflow).
+      - name: Keep the schedule enabled
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/enable"
+
+  # kmod-sign for both architectures, and throwaway keys for pull requests.
+  tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install tools (act runs this job in almalinux:9)
+        if: env.ACT
+        run: dnf -y -q install tar gzip git-core && dnf -y -q module install nodejs:24/minimal
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          # No cache: any job on main can write one, and this job builds the
+          # kmod-sign that the signing jobs run.
+          cache: false
+      - name: Build kmod-sign
+        working-directory: signing
+        run: |
+          CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -o ../tools/kmod-sign-x86_64 ./cmd/kmod-sign
+          CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -o ../tools/kmod-sign-aarch64 ./cmd/kmod-sign
+      - name: Build the VM specs
+        working-directory: test/vm
+        run: CGO_ENABLED=0 GOARCH=amd64 go test -c -tags vm -trimpath -o ../../tools/vm.test .
+      - name: Throwaway signing keys
+        if: github.event_name == 'pull_request' || env.ACT
+        run: tools/kmod-sign-x86_64 init-local tools/keys tools/private
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tools
+          path: tools
+          if-no-files-found: error
+
+  srpm:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    name: srpm ${{ matrix.kver }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kver: ${{ fromJSON(needs.plan.outputs.srpm) }}
+    runs-on: ubuntu-24.04
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install rpm-build cpio git-core gcc make elfutils-libelf-devel kmod patch xz
+          if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the source RPM
+        env:
+          KVER: ${{ matrix.kver }}
+          PKGREL: ${{ needs.plan.outputs.pkgrel }}
+        run: scripts/make-srpm.sh "$KVER" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: srpm-${{ matrix.kver }}
+          path: out/*.src.rpm
+          if-no-files-found: error
+
+  rpm:
+    needs: [plan, tools, srpm]
+    # build what we can even if some source RPMs failed
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && needs.plan.outputs.count != '0' }}
+    name: rpm ${{ matrix.kver }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.rpm) }}
+    runs-on: ${{ matrix.runner }}
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    permissions:
+      contents: read
+      id-token: write # the signer signs the module for this job (not for pull requests)
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install rpm-build cpio gcc make elfutils-libelf-devel kmod openssl
+          if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: srpm-${{ matrix.kver }}
+          path: srpm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tools
+          path: /tmp/tools
+      - name: Set up signing
+        run: scripts/ci-signing.sh /tmp/tools >> "$GITHUB_ENV"
+      - name: Build and test the RPM
+        run: scripts/build-rpm.sh srpm/*.src.rpm out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rpm-${{ matrix.kver }}-${{ matrix.arch }}
+          path: out/*.rpm
+          if-no-files-found: error
+
+  # Boot each kernel whose x86_64 module this run built in a VM with Secure
+  # Boot and the module certificate enrolled, and run the VM specs there
+  # (scripts/vm-test.sh). A kernel's packages are published only once this
+  # passes; one whose x86_64 package is already released passed then.
+  # GitHub's x86_64 runners have KVM.
+  vmtest:
+    needs: [plan, tools, rpm]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && needs.plan.outputs.vmtest != '[]' && github.actor != 'nektos/act' }}
+    name: vmtest ${{ matrix.kver }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kver: ${{ fromJSON(needs.plan.outputs.vmtest) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Install QEMU and the firmware
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-x86 ovmf python3-virt-firmware genisoimage
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tools
+          path: tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rpm-${{ matrix.kver }}-x86_64
+          path: vm-rpm
+      - name: Find the cloud image
+        id: image
+        run: |
+          sum=$(curl -fsSL https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM |
+            awk '$2 == "AlmaLinux-9-GenericCloud-latest.x86_64.qcow2" {print $1}')
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kmod-cachefiles-vm
+          key: almalinux-9-genericcloud-${{ steps.image.outputs.sha256 }}
+      - name: Boot the module with Secure Boot and run the VM specs
+        env:
+          KVER: ${{ matrix.kver }}
+          KEYS: ${{ github.event_name == 'pull_request' && 'tools/keys' || 'keys' }}
+        run: |
+          chmod +x tools/vm.test # artifacts do not keep the mode
+          scripts/vm-test.sh vm-rpm/kmod-cachefiles-"$KVER".x86_64-*.rpm "$KEYS/kmod-cachefiles-mok.der" tools/vm.test
+      - name: Record the pass
+        env:
+          KVER: ${{ matrix.kver }}
+        run: mkdir passed && echo "$KVER" > "passed/vmtest-$KVER"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vmtest-${{ matrix.kver }}
+          path: passed
+          if-no-files-found: error
+
+  # The VM test's one result, for the main ruleset to require: the vmtest
+  # jobs carry their kernel in their names. It passes when every kernel
+  # planned for the VM test passed it, or none was planned; a pull request
+  # always plans one. always(): a skipped job would count as passed.
+  vm:
+    needs: [plan, vmtest]
+    if: ${{ always() && github.actor != 'nektos/act' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every kernel planned for the VM test passed it
+        env:
+          PLAN: ${{ needs.plan.result }}
+          VMTEST: ${{ needs.plan.outputs.vmtest }}
+          RESULT: ${{ needs.vmtest.result }}
+        run: |
+          if [ "$PLAN" != success ]; then
+            echo "::error::the plan job did not succeed: $PLAN"
+            exit 1
+          fi
+          if [ "$VMTEST" = '[]' ]; then
+            echo "No x86_64 package was built, so there was nothing to boot"
+            exit 0
+          fi
+          if [ "$RESULT" != success ]; then
+            echo "::error::the VM test of $VMTEST: $RESULT"
+            exit 1
+          fi
+
+  publish:
+    needs: [plan, tools, rpm, vmtest]
+    # publish whatever built and passed the VM test, even if other builds failed
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.plan.outputs.count != '0' || github.event_name != 'schedule') }}
+    runs-on: ubuntu-24.04
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    # The signer signs packages and repodata only for jobs in this
+    # environment, which only main may deploy to.
+    environment: publish
+    permissions:
+      contents: write # releases
+      pages: read # the site URL
+      id-token: write # the signer
+    outputs:
+      changed: ${{ steps.publish.outputs.changed }}
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install epel-release
+          dnf -y -q install createrepo_c rpm-build python3-rpm-macros rpm-sign gh jq git-core
+          if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.count != '0'
+        with:
+          pattern: '*rpm-*'
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.count != '0' && !env.ACT
+        with:
+          pattern: vmtest-*
+          path: passed
+          merge-multiple: true
+      - name: Hold back kernels that did not pass the VM test
+        if: needs.plan.outputs.count != '0' && !env.ACT
+        env:
+          VMTEST: ${{ needs.plan.outputs.vmtest }}
+        run: |
+          mkdir -p dist passed
+          for f in dist/*.rpm; do
+            vr=$(rpm -qp --nosignature --nodigest --qf '%{VERSION}-%{RELEASE}' "$f")
+            kver=${vr%.*}
+            # only the kernels VM-tested in this run: the others passed when
+            # their x86_64 package was released
+            if jq -e --arg k "$kver" 'index($k) != null' <<<"$VMTEST" >/dev/null &&
+              [ ! -e "passed/vmtest-$kver" ]; then
+              echo "::warning::$kver did not pass the VM test: not publishing $(basename "$f")"
+              rm "$f"
+            fi
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tools
+          path: /tmp/tools
+      - name: Set up signing
+        run: scripts/ci-signing.sh /tmp/tools >> "$GITHUB_ENV"
+      - name: Publish releases and build the repository
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD_SITE: ${{ github.event_name != 'schedule' && '1' || '' }}
+        run: |
+          mkdir -p dist
+          scripts/publish.sh dist site >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: steps.publish.outputs.changed == 'true' && !env.ACT
+        with:
+          path: site
+      - name: Keep the site (local runs with act, see scripts/act.sh)
+        if: steps.publish.outputs.changed == 'true' && env.ACT
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: site
+
+  deploy:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.changed == 'true' && github.actor != 'nektos/act' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,0 +1,63 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+    // GitHub Actions pinned to commit SHAs, with the version as a comment
+    'helpers:pinGitHubActionDigests',
+  ],
+  postUpdateOptions: ['gomodTidy'],
+  // Propose a release only once it is 3 days old: a hijacked release is
+  // usually found and pulled by then. Updates without a release date are
+  // not held back.
+  minimumReleaseAge: '3 days',
+  minimumReleaseAgeBehaviour: 'timestamp-optional',
+  // Versions pinned in shell scripts, each on the line after a comment
+  // '# renovate: datasource=<datasource> depName=<name>', as
+  // <variable>=<name>@<commit> # <version>
+  customManagers: [
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^scripts/[^/]+\\.sh$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n[a-z_]+=\\S+@(?<currentDigest>[0-9a-f]{40}) # (?<currentValue>\\S+)',
+      ],
+    },
+  ],
+  packageRules: [
+    {
+      // act's artifact server takes no artifact action newer than v4
+      // (scripts/act.sh)
+      description: 'Keep act.sh on the v4 artifact actions',
+      matchFileNames: ['scripts/act.sh'],
+      matchPackageNames: ['actions/upload-artifact', 'actions/download-artifact'],
+      allowedVersions: '<5',
+    },
+    {
+      // signing/go.mod's go directive picks the Scaleway runtime the
+      // functions are built with (internal/bundle: SupportedRuntimes). Raise
+      // it by hand once Scaleway offers that Go; CI fails a dependency update
+      // that needs a newer one.
+      description: 'Leave the go and toolchain directives alone',
+      matchManagers: ['gomod'],
+      matchDepTypes: ['golang', 'toolchain'],
+      enabled: false,
+    },
+    {
+      // These run only in the checks workflow, whose jobs get no OIDC token
+      // and no secret: the modules of the el9 specs and of the hygiene
+      // checks, and the checks workflow's own actions. A cache is the one
+      // thing such a job could leave behind for a later one, so the jobs
+      // that sign or build kmod-sign restore none (cache: false). A branch merges
+      // itself only if every update in it may, so a module or action that
+      // signing/go.mod or another workflow also uses always waits for a
+      // human.
+      description: 'Merge by themselves the updates that cannot reach signing',
+      matchFileNames: [
+        'signing/test/el9/go.mod',
+        'test/hygiene/go.mod',
+        '.github/workflows/checks.yml',
+      ],
+      automerge: true,
+    },
+  ],
+}

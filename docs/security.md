@@ -1,0 +1,123 @@
+# Security model
+
+What a user trusts when they install from this repository is that every
+package, every repodata file and every module was signed by this
+repository's own workflow on `main`, after it passed its checks. The private
+keys never leave Scaleway Key Manager, so the question is never "who has the
+keys" but **who can get a signature**.
+
+## Trust boundaries
+
+```mermaid
+flowchart LR
+  subgraph untrusted["Anyone"]
+    internet["internet"]
+    fork["forks and pull requests"]
+    other["other repositories,<br/>self-hosted runners"]
+  end
+  subgraph gh["GitHub: reviewed code on main"]
+    main["main<br/>ruleset: PR + checks + signed commits"]
+    env["publish environment<br/>main only"]
+  end
+  subgraph scw["Scaleway: deploy and key access"]
+    signer["signer<br/>policy compiled in"]
+    km[("Key Manager")]
+    rd["redeployer<br/>deploys only signed releases"]
+  end
+  admin["maintainer's machine<br/>scw credentials, signing-admin"]
+
+  internet -. "401" .-> signer
+  fork -. "403 or no token" .-> signer
+  other -. "403" .-> signer
+  main -- "module, release key" --> signer
+  env -- "rpm key" --> signer
+  signer --> km
+  rd -- "deploys" --> signer
+  admin -- "full control" --> scw
+```
+
+Only these can make the signer sign:
+
+1. **Code on `main`** of this repository, running in `build.yml` or
+   `release.yml` on a GitHub-hosted runner, with the `publish` environment
+   for the package key. `main` only changes through pull requests that pass
+   the `go`, `el9` and `lint` checks and the VM test (`vm`), with signed
+   commits, no force push, no deletion and nobody exempt
+   ([ruleset](../.github/rulesets/main.json)).
+2. **The Scaleway account.** Whoever can deploy the signer can make it sign
+   anything. That is why no deploy credential is in GitHub: the redeployer
+   holds the only one, on Scaleway, and it only deploys releases signed with
+   the release key, which in turn only `release.yml` on `main` can use.
+
+## Who can do what
+
+| Actor or foothold | Can they get a signature? | Why |
+|---|---|---|
+| Anyone on the internet | No | No valid token: 401 before the path or body is read. |
+| A forged or replayed token | No | RS256 signature by GitHub's keys, issuer, audience `kmod-cachefiles-signer` and expiry are checked. A token from another audience (cloud providers, PyPI, the telemetry function) is refused. |
+| A pull request, also from a fork | No | Its token, if any, has a `refs/pull/...` ref and a `pull_request` event: 403. Pull requests sign with throwaway keys. |
+| A branch other than `main` | No | `ref` must be `refs/heads/main`. |
+| Another repository, also of the same owner, or a recreated one with the same name | No | Repository and owner are matched by numeric ID. |
+| A self-hosted runner | No | `runner_environment` must be `github-hosted`. |
+| A reusable workflow from elsewhere | No | `job_workflow_ref` must equal `workflow_ref`. |
+| Another job of `build.yml` on `main` | `module` key only | The `rpm` key needs the `publish` environment. |
+| The GitHub Pages deploy job | No | Its environment, `github-pages`, is in no rule. |
+| A leaked `GITHUB_TOKEN` or personal access token | No signature | It cannot mint OIDC tokens. With write access it could upload release assets, but not sign them: dnf checks package and repodata signatures, the redeployer the manifest signature. |
+| Someone who can merge to `main` | Yes, `module` and `rpm` and `release` | This is the design: merged code is trusted. With no required approvals, that is anyone with write access who gets the checks to pass. |
+| A malicious dependency or action update | Yes, once merged | Renovate proposes a release only once it is 3 days old. Updates that reach the functions, kmod-sign or a workflow that gets OIDC tokens wait for a human to merge them. Only the updates that the `automerge` rule in [renovate.json5](../.github/renovate.json5) names merge by themselves: they run only in the checks workflow, which gets no OIDC token and no secret. Actions are pinned by commit, `govulncheck` runs weekly. |
+| Renovate's GitHub app | Yes, if it merged a pull request it should not | It has write access, and the ruleset requires no approval, so it is trusted like someone who can merge. Its configuration only lets it merge the updates above. |
+| The Scaleway account, or the maintainer's `scw` credentials | Yes, anything | They can deploy any code to the signer. They stay on Scaleway and the maintainer's machine. |
+| A Sentry DSN | No | Telemetry only. It never reaches GitHub. |
+
+## How the functions protect themselves
+
+- **Fail fast.** The token is checked before anything else in the request
+  is read, and each later check reads only what it needs. The Key Manager
+  client is not even created before a request has passed every check.
+- **No outbound calls chosen by a request.** GitHub's keys come from one
+  fixed URL, fetched at most once a minute whatever the tokens say; there is
+  no OIDC discovery, and `jku`/`x5u` headers and distributed claims are
+  ignored. The telemetry function's upstream URL and headers come from its
+  configuration only.
+- **Least privilege.** The signer's API key may only sign with this
+  project's keys; the redeployer's may only manage this project's functions;
+  the telemetry function has none.
+- **No secrets in output.** `signing-admin` writes API keys straight into
+  function secrets and never prints the Sentry DSN; errors never repeat
+  secret values.
+
+## Checks before anything is published
+
+| Check | Stops |
+|---|---|
+| The kernel source RPM's AlmaLinux signature | A tampered source from the mirror |
+| `srcversion` equals AlmaLinux's module | Building something other than AlmaLinux's source |
+| The patches only touch `fs/cachefiles`, without fuzz | A patch that drifted or reaches further |
+| Every signature is verified against `keys/` before use | A signer answering with a wrong key |
+| Every released package carries a valid signature of ours before the site is built from it | A package someone with write access added to a release |
+| The VM boots the module with Secure Boot | A module the kernel would refuse |
+| dnf's `gpgcheck` and `repo_gpgcheck` | Changed packages or repodata on Pages |
+
+## Accepted risks
+
+- **Anyone who can merge to `main` can sign.** The ruleset requires checks
+  but no approving review, which suits a single maintainer. With more
+  maintainers, require reviews.
+- **The maintainer's machine holds admin credentials** for Scaleway while
+  running `signing-admin`.
+- **The CI trace exporter is a third-party action** that receives a
+  telemetry token. The token is only good for the telemetry function, and
+  the action is pinned by commit.
+- **Telemetry includes run metadata**, such as commit messages and author
+  emails, in the owner's Sentry project.
+- **The redeployer uses GitHub's API without a token**, so rate limits can
+  delay an update to a later update run.
+- **Keys are not rotated.** Replacing the module key means every user
+  enrolls a new certificate.
+
+## Settings it relies on
+
+Applied by [scripts/apply-github-settings.sh](../scripts/apply-github-settings.sh),
+after the first push. Its header comment lists each setting and why
+signing relies on it; the `main` ruleset described above and the `publish`
+environment, deployable from `main` only, are among them.

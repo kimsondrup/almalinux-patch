@@ -1,0 +1,58 @@
+name: telemetry
+
+# Sends a trace of every finished run of the other workflows to Sentry: the
+# run, its jobs and their steps as spans, with results and job annotations.
+# It goes through the telemetry function at TELEMETRY_URL (config.env),
+# which holds Sentry's key; this job only has an OIDC token that the
+# telemetry function accepts and the signer does not
+# (docs/telemetry.md). The trace includes the run's metadata as GitHub's API gives
+# it, commit message and author included.
+#
+# workflow_run always runs this file from main, and it checks out nothing
+# but config.env from main: no code from the run it reports on.
+
+on:
+  workflow_run:
+    workflows: [build, checks, signer release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read   # the run's jobs and steps
+      checks: read    # job annotations, such as error messages
+      id-token: write # the token for the telemetry function
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: config.env
+          sparse-checkout-cone-mode: false
+      - name: Endpoint and token
+        id: endpoint
+        run: |
+          # shellcheck source=/dev/null
+          source config.env
+          if [[ -z $TELEMETRY_URL ]]; then
+            echo "TELEMETRY_URL is empty in config.env: telemetry is not set up"
+            exit 0
+          fi
+          token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=kmod-cachefiles-telemetry" | jq -re .value)
+          echo "::add-mask::$token"
+          {
+            echo "url=${TELEMETRY_URL%/}/v1/traces"
+            echo "token=$token"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.endpoint.outputs.url != ''
+        uses: dash0hq/otel-cicd-action@4826b79d63662fa91657272e7711420cb6aea543 # v4.2.0
+        with:
+          otlpEndpoint: ${{ steps.endpoint.outputs.url }}
+          otlpHeaders: Authorization=Bearer ${{ steps.endpoint.outputs.token }}
+          otelServiceName: almalinux-patch-ci
+          githubToken: ${{ github.token }}
+          runId: ${{ github.event.workflow_run.id }}

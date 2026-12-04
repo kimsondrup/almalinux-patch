@@ -1,0 +1,162 @@
+# kmod-cachefiles: patched cachefiles.ko for AlmaLinux 9
+
+AlmaLinux's own `cachefiles.ko`, rebuilt for every new AlmaLinux 9 kernel with
+this patch:
+
+- [cachefiles: Use the cache's credentials for reads and writes](https://lore.kernel.org/netfs/20261203120210.2-1-kim@sondrup.io/)
+  ([patches/](patches/))
+
+Without the patch, a task confined by SELinux (for example a container running
+as `container_t`) that reads from NFS with fscache (`-o fsc`) cannot read the
+cache. Every cache read is denied (`avc: denied { read } ... tcontext=...cachefiles_var_t`)
+and the data is fetched from the server again.
+
+Only the module is packaged. You keep running AlmaLinux's kernel and get its
+updates as usual.
+
+## Install
+
+```sh
+sudo curl -fsSLo /etc/yum.repos.d/kmod-cachefiles.repo \
+    https://kimsondrup.github.io/almalinux-patch/kmod-cachefiles.repo
+sudo dnf install kmod-cachefiles
+```
+
+dnf asks you to accept the repository's signing key the first time.
+
+`kmod-cachefiles` installs the patched module for each installed kernel that
+has a build in the repository, and from then on `dnf upgrade` adds it for new
+kernels as well. It also holds back new kernels until their module is out; see
+[Kernel updates](#kernel-updates). To install it for one kernel only, use that
+kernel's package (then nothing holds back kernel updates):
+
+```sh
+sudo dnf install "kmod-cachefiles-$(uname -r)"
+```
+
+The new module is used the next time `cachefiles` is loaded. Reboot, or reload
+it:
+
+```sh
+sudo systemctl stop cachefilesd
+sudo modprobe -r cachefiles
+sudo systemctl start cachefilesd
+```
+
+Check that the patched module is the one loaded:
+
+```sh
+modinfo -n cachefiles   # /lib/modules/<kernel>/extra/cachefiles/cachefiles.ko
+[ "$(cat /sys/module/cachefiles/srcversion)" = "$(modinfo -F srcversion cachefiles)" ] && echo patched
+```
+
+### Secure Boot
+
+With Secure Boot on, the kernel only loads modules signed by a key it trusts.
+The modules in this repository are signed with its own key. Enroll that key once
+per machine (every build is tested this way before it is published):
+
+```sh
+curl -fsSLO https://kimsondrup.github.io/almalinux-patch/kmod-cachefiles-mok.der
+sudo mokutil --import kmod-cachefiles-mok.der   # choose a one-time password
+sudo reboot                                     # MokManager: Enroll MOK, enter it
+```
+
+Without Secure Boot the module loads without that step. The kernel then marks
+itself tainted: `O` because the module was built outside the kernel tree, and `E`
+unless the signing key is enrolled.
+
+### Uninstall
+
+```sh
+sudo dnf remove 'kmod-cachefiles*'
+```
+
+AlmaLinux's own `cachefiles.ko` is used again the next time the module is loaded.
+
+## How it takes precedence over AlmaLinux's module
+
+Nothing of AlmaLinux's is replaced or excluded. `kmod-cachefiles-<kernel>`
+adds a second `cachefiles.ko` in `/lib/modules/<kernel>/extra/cachefiles/`,
+and AlmaLinux's depmod configuration prefers `extra` to the kernel's own
+modules. Remove the package and AlmaLinux's module is used again.
+[The patch and the packages](docs/patch-and-packages.md) explains the
+packages in detail.
+
+## Kernel updates
+
+The repository builds a new AlmaLinux kernel within about 12 hours of it
+appearing on vault.almalinux.org (the schedule is in
+[build.yml](.github/workflows/build.yml)). Until then, the dnf plugin in
+`kmod-cachefiles` ([rpm/kmod_cachefiles.py](rpm/kmod_cachefiles.py)) holds
+that kernel back:
+`dnf upgrade` (and `dnf-automatic`) updates everything else and says
+
+```
+kmod-cachefiles: kernel 5.14.0-741.30.1.el9_9 is held back until kmod-cachefiles-5.14.0-741.30.1.el9_9.x86_64 is published (dnf --disableplugin=kmod_cachefiles installs it anyway)
+```
+
+The first `dnf upgrade` after the module is out installs the kernel and its
+module together, so the new kernel never boots with AlmaLinux's own
+`cachefiles.ko`. Everything built from that kernel's source (`kernel-devel`,
+`kernel-headers`, `perf`, ...) waits with it. dnf looks for new builds in this
+repository every 6 hours (`metadata_expire` in the `.repo` file, which
+[scripts/publish.sh](scripts/publish.sh) writes).
+
+dnf has no built-in rule for "install this kernel only together with a module
+that does not exist yet"; [Holding back kernels](docs/patch-and-packages.md#holding-back-kernels)
+explains why the plugin does it this way.
+
+The plugin only works inside dnf. PackageKit (Cockpit's software updates, GNOME
+Software) and plain `rpm` don't run it. A kernel installed that way uses
+AlmaLinux's `cachefiles.ko` until its build is out and `dnf upgrade` adds it.
+
+- Install a held kernel anyway: `sudo dnf --disableplugin=kmod_cachefiles upgrade`
+- Turn the hold off: `enabled = 0` in `/etc/dnf/plugins/kmod_cachefiles.conf`
+- See which installed kernels have the patched module:
+  `ls /lib/modules/*/extra/cachefiles/cachefiles.ko`
+
+Only the standard kernel is built: not `kernel-rt`, `kernel-64k` or `kernel-debug`.
+
+If AlmaLinux ever ships the fix itself, the patch no longer applies and new
+kernels are no longer built, so the plugin would hold them back for good.
+The repository will then say so; remove the packages
+(`sudo dnf remove 'kmod-cachefiles*'`) to get kernel updates again.
+
+## How it is made
+
+On a schedule, a GitHub Actions workflow
+([build.yml](.github/workflows/build.yml)) looks for new AlmaLinux kernels.
+For each one it reconstructs the exact source of AlmaLinux's `cachefiles.ko`
+and proves it by comparing `srcversion`, adds the patch, builds the module for
+x86_64 and aarch64, and boots it in a VM with Secure Boot on. Only then does
+it sign the packages, release them on GitHub and regenerate the repository on
+GitHub Pages.
+
+No signing key is in GitHub. The module, the packages and the repodata are
+signed by a function on Scaleway that holds the keys in Scaleway Key Manager
+and signs only for this repository's workflow on `main`.
+
+The [documentation](docs/README.md) covers the rest:
+
+| Document | About |
+|---|---|
+| [Architecture](docs/architecture.md) | The parts and how they connect |
+| [The patch and the packages](docs/patch-and-packages.md) | The fix, the source reconstruction, the packages, the kernel hold |
+| [Build pipeline](docs/build-pipeline.md) | The build workflow, job by job, and the site |
+| [Signing](docs/signing.md) | Keys in Key Manager, the signer, kmod-sign |
+| [Function releases](docs/function-releases.md) | How the Scaleway functions are released and deployed |
+| [Telemetry](docs/telemetry.md) | Traces, logs and cron monitoring in Sentry |
+| [Security model](docs/security.md) | Who can get a signature |
+| [Testing](docs/testing.md) | Every check, the Secure Boot VM test, running it locally |
+| [Operations](docs/operations.md) | Setting up a copy, changing things, troubleshooting |
+
+## License
+
+Apache-2.0 ([LICENSE](LICENSE)), except:
+
+- [patches/](patches/) are GPL-2.0-or-later ([patches/LICENSE](patches/LICENSE)),
+  the license of the kernel file they change.
+- The `kmod-cachefiles-<kernel>` packages hold the kernel's `cachefiles`
+  module built with the patch, so they are GPL-2.0-only, like the kernel,
+  and carry its `COPYING`. Their source RPMs are published next to them.
