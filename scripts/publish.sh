@@ -34,6 +34,9 @@ source "$(dirname "$0")/lib.sh"
 
 : "${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY to owner/repo}"
 [[ $# -eq 2 ]] || die "usage: $0 <dist dir> <site dir>"
+# Stdout is the step's output file, so only the result goes there: what
+# the commands print (gh prints a release's URL) goes to the log.
+exec {result}>&1 >&2
 dist=$(realpath "$1")
 site=$(realpath -m "$2")
 local_only=${PUBLISH_LOCAL:-${ACT:+1}}
@@ -50,7 +53,7 @@ rpmq() { rpm -qp --nosignature --nodigest --qf "$1" "$2"; }
 new=("$dist"/*.rpm)
 if [[ ${#new[@]} -eq 0 && -z ${REBUILD_SITE:-} ]]; then
   log "Nothing new to publish"
-  echo "changed=false"
+  echo "changed=false" >&"$result"
   exit 0
 fi
 
@@ -71,7 +74,7 @@ fi
 sign_rpms() {
   [[ $signing == 1 && $# -gt 0 ]] || return 0
   log "Signing $# package(s)"
-  rpmsign --addsign --define "__gpg $work/bin/gpg" --define "_gpg_name $keyid" "$@" >&2
+  rpmsign --addsign --define "__gpg $work/bin/gpg" --define "_gpg_name $keyid" "$@"
 }
 # Die unless every package given carries a valid signature by our key, as
 # rpm checks it against a database that holds our key alone. Anyone who can
@@ -177,12 +180,12 @@ for dir in "$site"/el*/*/; do
   rpmbuild -bb --quiet --target "$arch" \
     --define "_topdir $work/meta" --define "_sourcedir $TOP/rpm" --define "_rpmdir $dir" \
     --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' \
-    "$work/kmod-cachefiles.spec" >&2
+    "$work/kmod-cachefiles.spec"
   sign_rpms "$dir/kmod-cachefiles-1-$stamp.$arch.rpm"
 done
 
 for dir in "$site"/el*/*/; do
-  createrepo_c --quiet --general-compress-type=gz "$dir" >&2
+  createrepo_c --quiet --general-compress-type=gz "$dir"
   if [[ $signing == 1 ]]; then
     "$KMOD_SIGN" openpgp --armor -o "$dir/repodata/repomd.xml.asc" "$dir/repodata/repomd.xml"
   fi
@@ -270,5 +273,5 @@ EOF
 } >"$site/index.html"
 
 log "Repository written to $site:"
-(cd "$site" && find . -name '*.rpm' | sort) >&2
-echo "changed=true"
+(cd "$site" && find . -name '*.rpm' | sort)
+echo "changed=true" >&"$result"
