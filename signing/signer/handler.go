@@ -49,13 +49,17 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/scaleway/scaleway-sdk-go/scw"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/kimsondrup/almalinux-patch/signing/internal/ghtoken"
+	"github.com/kimsondrup/almalinux-patch/signing/internal/jsonreply"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/kms"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/policy"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/scwclient"
@@ -85,6 +89,8 @@ type Server struct {
 	Export *slog.Logger
 	Tracer trace.Tracer
 	Flush  func(context.Context)
+
+	served atomic.Bool // a request has come: the next is not a cold start
 }
 
 var (
@@ -149,37 +155,46 @@ func keyIDs(p policy.Policy) map[string]string {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	arrived := time.Now()
+	cold := !s.served.Swap(true)
 
 	// 1 and 2: nothing else is looked at until the token is verified.
 	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || raw == "" || len(raw) > maxTokenBytes {
-		s.Log.Warn("rejected", "reason", "no bearer token", "status", http.StatusUnauthorized)
-		reply(w, http.StatusUnauthorized, signapi.Error{Error: "a GitHub Actions OIDC token is required"})
+		s.Log.Warn("rejected a request without a bearer token", "signer.outcome", "rejected",
+			"http.response.status_code", http.StatusUnauthorized)
+		jsonreply.Write(w, http.StatusUnauthorized, signapi.Error{Error: "a GitHub Actions OIDC token is required"})
 		return
 	}
 	claims, err := s.Verify(ctx, raw)
 	if err != nil {
-		s.Log.Warn("rejected", "reason", "invalid token", "error", err.Error(), "status", http.StatusUnauthorized)
-		reply(w, http.StatusUnauthorized, signapi.Error{Error: "invalid token: " + err.Error()})
+		s.Log.Warn("rejected a request with an invalid token", "signer.outcome", "rejected", "error", err,
+			"http.response.status_code", http.StatusUnauthorized)
+		jsonreply.Write(w, http.StatusUnauthorized, signapi.Error{Error: "invalid token: " + err.Error()})
 		return
 	}
+	verified := time.Now()
+	job := telemetry.JobAttributes(claims)
 	log := s.Log
+	span := trace.SpanFromContext(ctx) // records nothing, unless replaced below
+	var outcome, reason string         // for the span
 	if claims.RepositoryOwnerID == s.Policy.RepositoryOwnerID && s.Export != nil && s.Tracer != nil {
 		// A verified token from a job of this repository's owner: from here
 		// on everything is a span and exported logs, whether the policy then
 		// allows the job or not, as a refusal of one of our own jobs is most
 		// likely our mistake. Anything else is logged to stdout only, so
 		// nobody else can send anything through to the OTLP endpoint.
-		var span trace.Span
-		ctx, span = s.Tracer.Start(ctx, "signer "+r.Method, trace.WithSpanKind(trace.SpanKindServer),
-			trace.WithAttributes(claimAttributes(claims)...))
+		ctx, span = s.Tracer.Start(ctx, "signer", trace.WithSpanKind(trace.SpanKindServer), trace.WithTimestamp(arrived),
+			trace.WithAttributes(job...), trace.WithAttributes(semconv.FaaSColdstart(cold)))
+		_, verify := s.Tracer.Start(ctx, "verify token", trace.WithTimestamp(arrived))
+		verify.End(trace.WithTimestamp(verified))
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		w = rec
 		log = s.Export
 		defer func() {
-			span.SetAttributes(attribute.Int("http.response.status_code", rec.status))
+			span.SetAttributes(semconv.HTTPResponseStatusCode(rec.status), attribute.String("signer.outcome", outcome))
 			if rec.status >= 400 {
-				span.SetStatus(codes.Error, http.StatusText(rec.status))
+				span.SetStatus(codes.Error, reason)
 			}
 			span.End()
 			if s.Flush != nil {
@@ -189,89 +204,107 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	log = log.With(
-		"repository", claims.Repository, "workflow_ref", claims.WorkflowRef,
-		"job_workflow_ref", claims.JobWorkflowRef, "environment", claims.Environment,
-		"event", claims.EventName, "ref", claims.Ref, "sha", claims.SHA,
-		"run_id", claims.RunID, "run_attempt", claims.RunAttempt, "actor", claims.Actor,
-	)
+	log = log.With(telemetry.LogArgs(job)...)
+	workflow := claims.WorkflowFile()
 
 	// 3
 	allowed, err := s.Policy.KeyFor(claims)
 	if err != nil {
-		log.WarnContext(ctx, "denied", "reason", err.Error(), "status", http.StatusForbidden)
-		reply(w, http.StatusForbidden, signapi.Error{Error: "not allowed: " + err.Error()})
+		outcome, reason = "denied", err.Error()
+		log.WarnContext(ctx, fmt.Sprintf("refused to sign for %s: %s", workflow, reason), "signer.outcome", outcome,
+			"http.response.status_code", http.StatusForbidden)
+		jsonreply.Write(w, http.StatusForbidden, signapi.Error{Error: "not allowed: " + reason})
 		return
 	}
-	log = log.With("key", allowed)
+	span.SetAttributes(attribute.String("signer.key", allowed))
+	log = log.With("signer.key", allowed)
 
 	// 4
+	route := func(method, route string) {
+		span.SetName(method + " " + route)
+		span.SetAttributes(semconv.HTTPRoute(route))
+	}
 	if r.URL.Path == "/" {
+		route(r.Method, "/")
 		if r.Method != http.MethodGet {
-			reply(w, http.StatusMethodNotAllowed, signapi.Error{Error: "use GET"})
+			outcome, reason = "wrong method", "use GET"
+			jsonreply.Write(w, http.StatusMethodNotAllowed, signapi.Error{Error: reason})
 			return
 		}
-		reply(w, http.StatusOK, map[string]string{"version": s.Version, "go": runtime.Version()})
+		outcome = "version"
+		jsonreply.Write(w, http.StatusOK, map[string]string{"version": s.Version, "go": runtime.Version()})
 		return
 	}
 	key, ok := strings.CutPrefix(r.URL.Path, "/sign/")
 	if !ok || key == "" || strings.Contains(key, "/") {
-		reply(w, http.StatusNotFound, signapi.Error{Error: "unknown path; use POST /sign/<key>"})
+		span.SetName(r.Method)
+		outcome, reason = "unknown path", "unknown path; use POST /sign/<key>"
+		jsonreply.Write(w, http.StatusNotFound, signapi.Error{Error: reason})
 		return
 	}
+	route(r.Method, "/sign/{key}")
 	if r.Method != http.MethodPost {
-		reply(w, http.StatusMethodNotAllowed, signapi.Error{Error: "use POST"})
+		outcome, reason = "wrong method", "use POST"
+		jsonreply.Write(w, http.StatusMethodNotAllowed, signapi.Error{Error: reason})
 		return
 	}
 	if key != allowed {
-		log.WarnContext(ctx, "denied", "reason", "asked for key "+key, "status", http.StatusForbidden)
-		reply(w, http.StatusForbidden, signapi.Error{Error: fmt.Sprintf("not allowed: this job may sign with key %q, not %q", allowed, key)})
+		outcome, reason = "denied", fmt.Sprintf("this job may sign with key %q, not %q", allowed, key)
+		log.WarnContext(ctx, fmt.Sprintf("refused to sign for %s: %s", workflow, reason), "signer.outcome", outcome,
+			"http.response.status_code", http.StatusForbidden)
+		jsonreply.Write(w, http.StatusForbidden, signapi.Error{Error: "not allowed: " + reason})
 		return
 	}
 
 	// 5
 	digest, err := readDigest(r.Body)
 	if err != nil {
-		log.WarnContext(ctx, "bad request", "error", err.Error(), "status", http.StatusBadRequest)
-		reply(w, http.StatusBadRequest, signapi.Error{Error: err.Error()})
+		outcome, reason = "bad request", err.Error()
+		log.WarnContext(ctx, fmt.Sprintf("refused a bad request from %s: %s", workflow, reason), "signer.outcome", outcome,
+			"http.response.status_code", http.StatusBadRequest)
+		jsonreply.Write(w, http.StatusBadRequest, signapi.Error{Error: reason})
 		return
 	}
-	log = log.With("digest", hex.EncodeToString(digest))
+	span.SetAttributes(attribute.String("signer.digest", hex.EncodeToString(digest)))
+	log = log.With("signer.digest", hex.EncodeToString(digest))
 
 	// 6
 	keyID := s.KeyIDs[allowed]
 	sign, err := s.Backend()
-	if keyID == "" || err != nil {
-		log.ErrorContext(ctx, "not configured", "error", fmt.Sprint(err), "status", http.StatusInternalServerError)
-		reply(w, http.StatusInternalServerError, signapi.Error{Error: "the signer is not configured for key " + allowed})
-		return
+	if keyID == "" && err == nil {
+		err = fmt.Errorf("%s is not set", KeyIDVar(allowed))
 	}
-	sig, err := sign(ctx, keyID, digest)
 	if err != nil {
-		log.ErrorContext(ctx, "signing failed", "error", err.Error(), "status", http.StatusBadGateway)
-		reply(w, http.StatusBadGateway, signapi.Error{Error: "signing failed"})
+		outcome, reason = "not configured", "the signer is not configured for key "+allowed
+		log.ErrorContext(ctx, fmt.Sprintf("cannot sign with the %s key: the signer is not configured for it", allowed),
+			"signer.outcome", outcome, "error", err, "http.response.status_code", http.StatusInternalServerError)
+		jsonreply.Write(w, http.StatusInternalServerError, signapi.Error{Error: reason})
 		return
 	}
-	log.InfoContext(ctx, "signed", "status", http.StatusOK)
-	reply(w, http.StatusOK, signapi.Response{Key: allowed, Signature: sig})
+	sig, err := keyManagerSign(ctx, sign, allowed, keyID, digest)
+	if err != nil {
+		outcome, reason = "signing failed", err.Error()
+		log.ErrorContext(ctx, fmt.Sprintf("Key Manager did not sign with the %s key for %s", allowed, workflow),
+			"signer.outcome", outcome, "error", err, "http.response.status_code", http.StatusBadGateway)
+		jsonreply.Write(w, http.StatusBadGateway, signapi.Error{Error: "signing failed"})
+		return
+	}
+	outcome = "signed"
+	log.InfoContext(ctx, fmt.Sprintf("signed with the %s key for %s", allowed, workflow), "signer.outcome", outcome,
+		"http.response.status_code", http.StatusOK)
+	jsonreply.Write(w, http.StatusOK, signapi.Response{Key: allowed, Signature: sig})
 }
 
-// claimAttributes are the token's claims as span attributes.
-func claimAttributes(c policy.Claims) []attribute.KeyValue {
-	return []attribute.KeyValue{
-		attribute.String("github.repository", c.Repository),
-		attribute.String("github.repository_id", c.RepositoryID),
-		attribute.String("github.workflow_ref", c.WorkflowRef),
-		attribute.String("github.job_workflow_ref", c.JobWorkflowRef),
-		attribute.String("github.environment", c.Environment),
-		attribute.String("github.event_name", c.EventName),
-		attribute.String("github.ref", c.Ref),
-		attribute.String("github.sha", c.SHA),
-		attribute.String("github.run_id", c.RunID),
-		attribute.String("github.run_attempt", c.RunAttempt),
-		attribute.String("github.actor", c.Actor),
-		attribute.String("github.runner_environment", c.RunnerEnvironment),
+// keyManagerSign signs digest with sign, in a span of its own.
+func keyManagerSign(ctx context.Context, sign SignFunc, key, keyID string, digest []byte) ([]byte, error) {
+	ctx, span := trace.SpanFromContext(ctx).TracerProvider().Tracer(telemetry.Scope).Start(ctx, "Key Manager sign",
+		trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.String("signer.key", key)))
+	defer span.End()
+	sig, err := sign(ctx, keyID, digest)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
 	}
+	return sig, err
 }
 
 type statusRecorder struct {
@@ -307,11 +340,4 @@ func readDigest(body io.Reader) ([]byte, error) {
 		return nil, fmt.Errorf("digest is %d bytes, want a 32-byte SHA-256 digest in base64", len(req.Digest))
 	}
 	return req.Digest, nil
-}
-
-func reply(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
 }

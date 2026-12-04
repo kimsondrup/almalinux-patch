@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	function "github.com/scaleway/scaleway-sdk-go/api/function/v1beta1"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -258,8 +259,14 @@ func TestRollsBackFailedBuild(t *testing.T) {
 			failed = append(failed, s.Name())
 		}
 	}
-	if strings.Join(failed, ",") != "deploy signer" {
+	if strings.Join(failed, ",") != "wait for the build,deploy signer" {
 		t.Errorf("failed spans %v", failed)
+	}
+	for _, s := range spans.Ended() {
+		attrs := attribute.NewSet(s.Attributes()...)
+		if v, _ := attrs.Value("scaleway.function.id"); s.Name() == "deploy signer" && v.AsString() != "signer" {
+			t.Errorf("deploy span's function %q, want signer", v.AsString())
+		}
 	}
 }
 
@@ -461,8 +468,8 @@ func TestServeChecksIn(t *testing.T) {
 		checkIns   []string
 		exportedIs string
 	}{
-		{"update", 500, "kmod-cachefiles-redeployer-update", []string{"in_progress", "error"}, `"msg":"failed"`},
-		{"refresh", 200, "kmod-cachefiles-redeployer-refresh", []string{"in_progress", "ok"}, `"msg":"done"`},
+		{"update", 500, "kmod-cachefiles-redeployer-update", []string{"in_progress", "error"}, `"msg":"the update run failed"`},
+		{"refresh", 200, "kmod-cachefiles-redeployer-refresh", []string{"in_progress", "ok"}, `"msg":"the refresh run: rebuilt 3 functions"`},
 		{"go-runtime", 500, "kmod-cachefiles-redeployer-go-runtime", []string{"in_progress", "error"}, `no available Go runtime`},
 		{"nonsense", 500, "", nil, `unknown mode`},
 	} {
@@ -505,6 +512,14 @@ func TestServeChecksIn(t *testing.T) {
 			}
 			if (root.Status().Code == codes.Error) != (tt.status != 200) {
 				t.Errorf("span status %v", root.Status())
+			}
+			var answer struct{ Result string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+				t.Fatal(err)
+			}
+			attrs := attribute.NewSet(root.Attributes()...)
+			if v, _ := attrs.Value("redeployer.result"); v.AsString() != answer.Result {
+				t.Errorf("span result %q, answered %q", v.AsString(), answer.Result)
 			}
 			var statuses []string
 			for _, c := range got {

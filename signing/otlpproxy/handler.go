@@ -45,7 +45,6 @@ package otlpproxy
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +60,7 @@ import (
 	"time"
 
 	"github.com/kimsondrup/almalinux-patch/signing/internal/ghtoken"
+	"github.com/kimsondrup/almalinux-patch/signing/internal/jsonreply"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/policy"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/telemetry"
 )
@@ -216,6 +216,7 @@ type ctxKey struct{}
 // request is what ServeHTTP hands to the proxy's callbacks.
 type request struct {
 	path     string
+	workflow string // the job's workflow file and repository, for the log
 	log      *slog.Logger
 	exported bool // log has been written to
 }
@@ -232,28 +233,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 2 and 3: nothing else is looked at until the token is verified.
 	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || raw == "" || len(raw) > maxTokenBytes {
-		s.log.Warn("rejected", "reason", "no bearer token", "status", http.StatusUnauthorized)
+		s.log.Warn("rejected a request without a bearer token", "http.response.status_code", http.StatusUnauthorized)
 		reply(w, http.StatusUnauthorized, "a GitHub Actions OIDC token is required")
 		return
 	}
 	claims, err := s.verify(ctx, raw)
 	if err != nil {
-		s.log.Warn("rejected", "reason", "invalid token", "error", err.Error(), "status", http.StatusUnauthorized)
+		s.log.Warn("rejected a request with an invalid token", "error", err, "http.response.status_code", http.StatusUnauthorized)
 		reply(w, http.StatusUnauthorized, "invalid token: "+err.Error())
 		return
 	}
 
 	// 4
 	if claims.RepositoryOwnerID != s.ownerID {
-		s.log.Warn("rejected", "reason", "foreign repository", "repository", claims.Repository,
-			"repository_owner_id", claims.RepositoryOwnerID, "status", http.StatusForbidden)
+		s.log.Warn("rejected telemetry from "+claims.Repository+", which is not this repository owner's",
+			"github.repository", claims.Repository, "github.repository_owner_id", claims.RepositoryOwnerID,
+			"http.response.status_code", http.StatusForbidden)
 		reply(w, http.StatusForbidden, "not allowed: telemetry is only taken from jobs of this repository's owner")
 		return
 	}
-	local := s.log.With(claimAttrs(claims)...)
-	exported := s.export.With(claimAttrs(claims)...)
+	job := telemetry.LogArgs(telemetry.JobAttributes(claims))
+	local := s.log.With(job...)
+	exported := s.export.With(job...)
+	workflow := claims.WorkflowFile() + " in " + claims.Repository
 	refuse := func(status int, reason string) {
-		exported.WarnContext(ctx, "refused", "reason", reason, "path", r.URL.Path, "status", status)
+		exported.WarnContext(ctx, fmt.Sprintf("refused telemetry from %s: %s", workflow, reason),
+			"url.path", r.URL.Path, "http.response.status_code", status)
 		reply(w, status, reason)
 		s.flushNow(ctx, w)
 	}
@@ -293,8 +298,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	req := &request{path: r.URL.Path, log: exported}
-	local.InfoContext(ctx, "forwarding", "path", r.URL.Path, "bytes", len(body))
+	req := &request{path: r.URL.Path, workflow: workflow, log: exported}
+	local.InfoContext(ctx, fmt.Sprintf("forwarding telemetry from %s", workflow), "url.path", r.URL.Path,
+		"http.request.body.size", len(body))
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(ctx, ctxKey{}, req)))
 	if req.exported {
 		s.flushNow(ctx, w)
@@ -332,7 +338,8 @@ func (s *Server) response(resp *http.Response) error {
 	}
 	if resp.StatusCode >= 400 {
 		if req, ok := resp.Request.Context().Value(ctxKey{}).(*request); ok {
-			req.log.ErrorContext(resp.Request.Context(), "the OTLP endpoint refused", "path", req.path, "status", resp.StatusCode)
+			req.log.ErrorContext(resp.Request.Context(), fmt.Sprintf("the OTLP endpoint refused telemetry from %s", req.workflow),
+				"url.path", req.path, "http.response.status_code", resp.StatusCode)
 			req.exported = true
 		}
 	}
@@ -341,7 +348,8 @@ func (s *Server) response(resp *http.Response) error {
 
 func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
 	if req, ok := r.Context().Value(ctxKey{}).(*request); ok {
-		req.log.ErrorContext(r.Context(), "the OTLP endpoint failed", "path", req.path, "error", redact(err, s.targets[req.path]), "status", http.StatusBadGateway)
+		req.log.ErrorContext(r.Context(), fmt.Sprintf("the OTLP endpoint did not take telemetry from %s", req.workflow),
+			"url.path", req.path, "error", redact(err, s.targets[req.path]), "http.response.status_code", http.StatusBadGateway)
 		req.exported = true
 	}
 	reply(w, http.StatusBadGateway, "the telemetry backend did not answer")
@@ -371,17 +379,6 @@ func (s *Server) flushNow(ctx context.Context, w http.ResponseWriter) {
 	}
 }
 
-func claimAttrs(c policy.Claims) []any {
-	return []any{
-		"repository", c.Repository, "workflow_ref", c.WorkflowRef, "job_workflow_ref", c.JobWorkflowRef,
-		"environment", c.Environment, "event", c.EventName, "ref", c.Ref, "sha", c.SHA,
-		"run_id", c.RunID, "run_attempt", c.RunAttempt, "actor", c.Actor,
-	}
-}
-
 func reply(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	jsonreply.Write(w, status, map[string]string{"error": msg})
 }

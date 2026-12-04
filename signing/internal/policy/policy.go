@@ -15,8 +15,11 @@
 package policy
 
 import (
+	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 )
 
 // Claims are the GitHub Actions OIDC token claims the policy reads, plus a
@@ -40,6 +43,20 @@ type Claims struct {
 	RunID      string `json:"run_id"`
 	RunAttempt string `json:"run_attempt"`
 	Actor      string `json:"actor"`
+	Workflow   string `json:"workflow"` // the workflow's name
+	// The job's ID, as a string or a number: a claim that does not decode
+	// fails the whole token.
+	CheckRunID json.Number `json:"check_run_id"`
+}
+
+// WorkflowFile is the file name of the workflow the job belongs to, such as
+// build.yml, from workflow_ref; "" without one.
+func (c Claims) WorkflowFile() string {
+	file, _, _ := strings.Cut(c.WorkflowRef, "@")
+	if file == "" {
+		return ""
+	}
+	return path.Base(file)
 }
 
 // Rule gives one key to one workflow file in one environment ("" for none).

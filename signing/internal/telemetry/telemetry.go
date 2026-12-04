@@ -18,17 +18,18 @@ import (
 	"time"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
-const scope = "github.com/kimsondrup/almalinux-patch/signing"
+// Scope is the instrumentation scope of everything the functions record.
+const Scope = "github.com/kimsondrup/almalinux-patch/signing"
 
 // Telemetry holds the loggers and the tracer of one function.
 type Telemetry struct {
@@ -41,7 +42,7 @@ type Telemetry struct {
 // Off is telemetry that only logs to stdout.
 func Off() *Telemetry {
 	local := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	return &Telemetry{Local: local, Exported: local, Tracer: noop.NewTracerProvider().Tracer(scope)}
+	return &Telemetry{Local: local, Exported: local, Tracer: noop.NewTracerProvider().Tracer(Scope)}
 }
 
 // newResource describes the function: its name and release, and the Go it
@@ -54,8 +55,9 @@ func newResource(ctx context.Context, service, version string) (*resource.Resour
 		resource.WithProcessRuntimeName(),
 		resource.WithProcessRuntimeVersion(),
 		resource.WithAttributes(
-			attribute.String("service.name", service),
-			attribute.String("service.version", version),
+			semconv.ServiceName(service),
+			semconv.ServiceVersion(version),
+			semconv.DeploymentEnvironmentNameProduction,
 		),
 	)
 }
@@ -85,8 +87,8 @@ func New(ctx context.Context, service, version string) *Telemetry {
 	}
 	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces), sdktrace.WithResource(res))
 	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(logs)), sdklog.WithResource(res))
-	t.Tracer = tp.Tracer(scope)
-	t.Exported = slog.New(slog.NewMultiHandler(t.Local.Handler(), otelslog.NewHandler(scope, otelslog.WithLoggerProvider(lp))))
+	t.Tracer = tp.Tracer(Scope)
+	t.Exported = slog.New(slog.NewMultiHandler(t.Local.Handler(), otelslog.NewHandler(Scope, otelslog.WithLoggerProvider(lp))))
 	t.flush = func(ctx context.Context) error {
 		return errors.Join(tp.ForceFlush(ctx), lp.ForceFlush(ctx))
 	}

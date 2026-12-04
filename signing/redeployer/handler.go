@@ -63,6 +63,7 @@ import (
 	"github.com/kimsondrup/almalinux-patch/signing/internal/cronmon"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/deploy"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/ghrelease"
+	"github.com/kimsondrup/almalinux-patch/signing/internal/jsonreply"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/kms"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/release"
 	"github.com/kimsondrup/almalinux-patch/signing/internal/scwclient"
@@ -138,17 +139,34 @@ func end(span trace.Span, err error) {
 	span.End()
 }
 
+// step runs f in a span named name.
+func (u *Updater) step(ctx context.Context, name string, f func(context.Context) error, attrs ...attribute.KeyValue) error {
+	ctx, span := u.span(ctx, name, attrs...)
+	err := f(ctx)
+	end(span, err)
+	return err
+}
+
+// Keys of the function deployed or rebuilt: faas.* would describe the
+// redeployer.
+const (
+	functionIDKey      = attribute.Key("scaleway.function.id")
+	functionRuntimeKey = attribute.Key("scaleway.function.runtime")
+)
+
 // get returns the target functions, then this one.
-func (u *Updater) get(ctx context.Context) ([]*function.Function, error) {
-	var fns []*function.Function
-	for _, id := range append(slices.Clone(u.TargetIDs), u.SelfID) {
-		fn, err := u.Functions.Get(ctx, id)
-		if err != nil {
-			return nil, err
+func (u *Updater) get(ctx context.Context) (fns []*function.Function, err error) {
+	err = u.step(ctx, "get functions", func(ctx context.Context) error {
+		for _, id := range append(slices.Clone(u.TargetIDs), u.SelfID) {
+			fn, err := u.Functions.Get(ctx, id)
+			if err != nil {
+				return err
+			}
+			fns = append(fns, fn)
 		}
-		fns = append(fns, fn)
-	}
-	return fns, nil
+		return nil
+	})
+	return fns, err
 }
 
 func versionOf(fn *function.Function) string { return fn.EnvironmentVariables[deploy.VersionVar] }
@@ -199,7 +217,11 @@ func (u *Updater) Update(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	versions, err := u.Releases.Versions(ctx)
+	var versions []string
+	err = u.step(ctx, "list releases", func(ctx context.Context) (err error) {
+		versions, err = u.Releases.Versions(ctx)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
@@ -211,7 +233,7 @@ func (u *Updater) Update(ctx context.Context) (string, error) {
 		}
 		m, zip, err := u.fetch(ctx, v)
 		if err != nil {
-			u.Log.ErrorContext(ctx, "skipping release", "version", v, "error", err.Error())
+			u.Log.ErrorContext(ctx, fmt.Sprintf("skipping release %s: it does not check out", v), "release.version", v, "error", err)
 			skipped = append(skipped, err)
 			continue
 		}
@@ -224,7 +246,8 @@ func (u *Updater) Update(ctx context.Context) (string, error) {
 // deploy deploys version to every function that runs an older one: the
 // targets in order, then this function.
 func (u *Updater) deploy(ctx context.Context, fns []*function.Function, version string, m *release.Manifest, zip []byte) (string, error) {
-	u.Log.InfoContext(ctx, "deploying", "version", version, "commit", m.Commit, "runtime", m.Runtime, "was", describe(fns))
+	u.Log.InfoContext(ctx, fmt.Sprintf("deploying %s on %s to the functions running %s", version, m.Runtime, describe(fns)),
+		"release.version", version, "release.commit", m.Commit, string(functionRuntimeKey), m.Runtime)
 	targets, self := fns[:len(fns)-1], fns[len(fns)-1]
 	for _, fn := range targets {
 		previous := versionOf(fn)
@@ -245,20 +268,29 @@ func (u *Updater) deploy(ctx context.Context, fns []*function.Function, version 
 	return "deployed " + version, nil
 }
 
-func (u *Updater) deployOne(ctx context.Context, fn *function.Function, zip []byte, version, runtime string, wait bool) (err error) {
-	ctx, span := u.span(ctx, "deploy "+fn.Name, attribute.String("release.version", version), attribute.String("faas.runtime", runtime))
-	defer func() { end(span, err) }()
-	if err := u.Functions.Deploy(ctx, fn, zip, version, runtime); err != nil {
+func (u *Updater) deployOne(ctx context.Context, fn *function.Function, zip []byte, version, runtime string, wait bool) error {
+	return u.step(ctx, "deploy "+fn.Name, func(ctx context.Context) error {
+		err := u.step(ctx, "upload and start the build", func(ctx context.Context) error {
+			return u.Functions.Deploy(ctx, fn, zip, version, runtime)
+		})
+		if err != nil || !wait {
+			return err
+		}
+		return u.waitReady(ctx, fn.ID)
+	}, attribute.String("release.version", version), functionIDKey.String(fn.ID), functionRuntimeKey.String(runtime))
+}
+
+// waitReady waits for the build of function id to end.
+func (u *Updater) waitReady(ctx context.Context, id string) error {
+	return u.step(ctx, "wait for the build", func(ctx context.Context) error {
+		_, err := u.Functions.WaitReady(ctx, id)
 		return err
-	}
-	if wait {
-		_, err = u.Functions.WaitReady(ctx, fn.ID)
-	}
-	return err
+	})
 }
 
 func (u *Updater) rollback(ctx context.Context, fn *function.Function, previous, failed string, cause error) error {
-	u.Log.ErrorContext(ctx, "deploy failed", "function", fn.Name, "version", failed, "error", cause.Error())
+	u.Log.ErrorContext(ctx, fmt.Sprintf("deploying %s to %s failed; going back to %s", failed, fn.Name, previous),
+		"release.version", failed, string(functionIDKey), fn.ID, "error", cause)
 	if !release.ValidVersion(previous) {
 		return fmt.Errorf("deploying %s to %s failed (%w); it ran %q, which is no release to go back to", failed, fn.Name, cause, previous)
 	}
@@ -306,16 +338,16 @@ func (u *Updater) Refresh(ctx context.Context) (string, error) {
 	return fmt.Sprintf("rebuilt %d functions", len(u.TargetIDs)+1), nil
 }
 
-func (u *Updater) refreshOne(ctx context.Context, id string, wait bool) (err error) {
-	ctx, span := u.span(ctx, "redeploy", attribute.String("faas.id", id))
-	defer func() { end(span, err) }()
-	if err := u.Functions.Redeploy(ctx, id); err != nil {
-		return err
-	}
-	if wait {
-		_, err = u.Functions.WaitReady(ctx, id)
-	}
-	return err
+func (u *Updater) refreshOne(ctx context.Context, id string, wait bool) error {
+	return u.step(ctx, "redeploy", func(ctx context.Context) error {
+		err := u.step(ctx, "start the build", func(ctx context.Context) error {
+			return u.Functions.Redeploy(ctx, id)
+		})
+		if err != nil || !wait {
+			return err
+		}
+		return u.waitReady(ctx, id)
+	}, functionIDKey.String(id))
 }
 
 // CheckRuntime fails when a function's Go runtime is not the newest one
@@ -327,7 +359,11 @@ func (u *Updater) CheckRuntime(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	runtimes, err := u.Functions.Runtimes(ctx)
+	var runtimes []*function.Runtime
+	err = u.step(ctx, "list runtimes", func(ctx context.Context) (err error) {
+		runtimes, err = u.Functions.Runtimes(ctx)
+		return err
+	})
 	if err != nil {
 		return "", fmt.Errorf("listing Scaleway's runtimes: %w", err)
 	}
@@ -394,7 +430,7 @@ func serve(w http.ResponseWriter, r *http.Request, tel *telemetry.Telemetry, mon
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<10))
 	if len(strings.TrimSpace(string(body))) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
-			reply(w, http.StatusBadRequest, map[string]string{"error": "body: " + err.Error()})
+			jsonreply.Write(w, http.StatusBadRequest, map[string]string{"error": "body: " + err.Error()})
 			return
 		}
 	}
@@ -410,22 +446,24 @@ func serve(w http.ResponseWriter, r *http.Request, tel *telemetry.Telemetry, mon
 		var err error
 		checkIn, err = monitor.Start(ctx, Crons[i].Schedule, span.SpanContext().TraceID().String())
 		if err != nil {
-			log.WarnContext(ctx, "cron check-in failed", "error", err.Error())
+			log.WarnContext(ctx, "the cron check-in failed", "error", err)
 		}
 	}
 
 	result, err := run(ctx, req.Mode, func() (*Updater, error) { return newUpdater(log, tel.Tracer) })
+	span.SetAttributes(attribute.String("redeployer.result", result))
 	end(span, err)
 	if cerr := checkIn.Finish(ctx, err != nil); cerr != nil {
-		log.WarnContext(ctx, "cron check-in failed", "error", cerr.Error())
+		log.WarnContext(ctx, "the cron check-in failed", "error", cerr)
 	}
 	if err != nil {
-		log.ErrorContext(ctx, "failed", "mode", req.Mode, "result", result, "error", err.Error())
-		reply(w, http.StatusInternalServerError, map[string]string{"result": result, "error": err.Error()})
+		log.ErrorContext(ctx, fmt.Sprintf("the %s run failed", req.Mode), "redeployer.mode", req.Mode,
+			"redeployer.result", result, "error", err)
+		jsonreply.Write(w, http.StatusInternalServerError, map[string]string{"result": result, "error": err.Error()})
 		return
 	}
-	log.InfoContext(ctx, "done", "mode", req.Mode, "result", result)
-	reply(w, http.StatusOK, map[string]string{"result": result})
+	log.InfoContext(ctx, fmt.Sprintf("the %s run: %s", req.Mode, result), "redeployer.mode", req.Mode, "redeployer.result", result)
+	jsonreply.Write(w, http.StatusOK, map[string]string{"result": result})
 }
 
 func run(ctx context.Context, mode string, newUpdater func() (*Updater, error)) (string, error) {
@@ -474,10 +512,4 @@ func fromEnv(log *slog.Logger, tracer trace.Tracer) (*Updater, error) {
 		Log:        log,
 		Tracer:     tracer,
 	}, nil
-}
-
-func reply(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
 }

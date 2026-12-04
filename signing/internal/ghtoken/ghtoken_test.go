@@ -273,3 +273,19 @@ func TestOnlyURL(t *testing.T) {
 		t.Fatalf("server saw %v, want only one GET /jwks", hits)
 	}
 }
+
+// TestCheckRunID checks that the job's ID is read whether GitHub sends it as
+// a string or a number.
+func TestCheckRunID(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	v := NewVerifier(Audience, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{key.Public()}}, func() time.Time { return now })
+	for _, id := range []any{"145226687303", 145226687303} {
+		c, err := v.Verify(context.Background(), token(t, key, jose.RS256, claims(func(c map[string]any) { c["check_run_id"] = id })))
+		if err != nil {
+			t.Fatalf("check_run_id %#v: %v", id, err)
+		}
+		if c.CheckRunID.String() != "145226687303" {
+			t.Errorf("check_run_id %#v read as %q", id, c.CheckRunID)
+		}
+	}
+}

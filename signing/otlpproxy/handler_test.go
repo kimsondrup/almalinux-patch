@@ -216,7 +216,7 @@ func TestForward(t *testing.T) {
 	if f.flushes != 0 {
 		t.Errorf("%d flushes", f.flushes)
 	}
-	if f.exported.Len() != 0 || !strings.Contains(f.local.String(), `"msg":"forwarding"`) || !strings.Contains(f.local.String(), "kimsondrup/dotfiles") {
+	if f.exported.Len() != 0 || !strings.Contains(f.local.String(), `"msg":"forwarding telemetry from  in kimsondrup/dotfiles"`) || !strings.Contains(f.local.String(), "kimsondrup/dotfiles") {
 		t.Errorf("logs: local %s exported %s", f.local.String(), f.exported.String())
 	}
 }
@@ -232,7 +232,7 @@ func TestUpstreamRefuses(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("status %d", rec.Code)
 	}
-	if !strings.Contains(f.exported.String(), "the OTLP endpoint refused") || !strings.Contains(f.exported.String(), `"run_id":"42"`) {
+	if !strings.Contains(f.exported.String(), "the OTLP endpoint refused telemetry from build.yml in kimsondrup/almalinux-patch") || !strings.Contains(f.exported.String(), `"github.run_id":42`) {
 		t.Errorf("exported %s", f.exported.String())
 	}
 	if f.flushes != 1 {
@@ -253,7 +253,7 @@ func TestUpstreamDown(t *testing.T) {
 	}
 	logged := f.exported.String()
 	host := strings.TrimPrefix(f.up.srv.URL, "http://") // what the connection error names
-	if !strings.Contains(logged, "the OTLP endpoint failed") || !strings.Contains(logged, "<endpoint>") ||
+	if !strings.Contains(logged, "the OTLP endpoint did not take telemetry from build.yml") || !strings.Contains(logged, "<endpoint>") ||
 		strings.Contains(logged, host) || strings.Contains(rec.Body.String(), host) {
 		t.Errorf("exported %s, answered %s: want the failure with %s replaced by <endpoint>", logged, rec.Body, host)
 	}

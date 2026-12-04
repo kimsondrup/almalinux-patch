@@ -60,6 +60,7 @@ flowchart TD
 | `internal/deploy` | Deploys code and secrets to a function with the Scaleway SDK |
 | `internal/setup` | Creates and corrects the Scaleway resources (`signing-admin setup`) |
 | `internal/telemetry` | OpenTelemetry traces and logs over OTLP/HTTP, configured by `OTEL_*` |
+| `internal/jsonreply` | The functions' JSON answers |
 | `internal/cronmon` | Sentry Crons check-ins |
 | `internal/sentrydsn` | Turns a Sentry DSN into the functions' telemetry secrets |
 | `internal/testkeys` | Fixed keys for tests |

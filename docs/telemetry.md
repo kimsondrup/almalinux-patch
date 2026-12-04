@@ -37,7 +37,7 @@ flowchart LR
 
 | From | What is sent to Sentry |
 |---|---|
-| signer | A span and the log lines of every request whose token is verified and comes from a job of this repository's owner (`repository_owner_id`), whether the policy then allows it or not: a refusal of one of our own jobs is most likely our mistake. Requests without such a token are only logged to stdout. |
+| signer | A trace and the log lines of every request whose token is verified and comes from a job of this repository's owner (`repository_owner_id`), whether the policy then allows it or not: a refusal of one of our own jobs is most likely our mistake. Requests without such a token are only logged to stdout. |
 | telemetry | Refusals and failures for our own jobs' requests. |
 | redeployer | A trace of every run (fetching and checking releases, each deploy) and its logs. A check-in of each [cron](function-releases.md#deploying-the-redeployer) run, to the monitor `kmod-cachefiles-redeployer-<cron>`, linked to the run's trace. |
 | CI runs | [telemetry.yml](../.github/workflows/telemetry.yml) exports each finished run of the other workflows as a trace: the run, its jobs and their steps, with results and job annotations. |
@@ -53,6 +53,11 @@ The CI export uses [dash0hq/otel-cicd-action](https://github.com/dash0hq/otel-ci
 pinned by commit. It sends the run's metadata as GitHub's API gives it,
 commit message and author included. It runs from `main` on `workflow_run`
 and checks out nothing but `config.env`.
+
+The signer's traces are not part of a CI run's trace, whose IDs the action
+makes after the run. To find what the signer did for a job, search the
+traces for the job's ID in `cicd.pipeline.task.run.id`, which the job's
+span in the CI trace carries too.
 
 ## The telemetry function
 

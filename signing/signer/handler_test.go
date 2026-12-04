@@ -41,6 +41,7 @@ func claimsFor(workflow, env string) policy.Claims {
 		Repository: "kimsondrup/almalinux-patch", RepositoryID: "1482236917", RepositoryOwnerID: "8328984",
 		Ref: "refs/heads/main", RefType: "branch", WorkflowRef: ref, JobWorkflowRef: ref,
 		Environment: env, EventName: "push", RunnerEnvironment: "github-hosted",
+		Workflow: "build", RunID: "47386089885", RunAttempt: "1", CheckRunID: "145226687303",
 	}
 }
 
@@ -168,7 +169,7 @@ func TestSign(t *testing.T) {
 		if len(f.signed) != 1 || f.signed[0] != tt.keyID {
 			t.Fatalf("%s: signed with %v", tt.key, f.signed)
 		}
-		if !strings.Contains(f.logs.String(), `"msg":"signed"`) || !strings.Contains(f.logs.String(), `"digest":"abab`) {
+		if !strings.Contains(f.logs.String(), `"signer.outcome":"signed"`) || !strings.Contains(f.logs.String(), `"signer.digest":"abab`) {
 			t.Fatalf("%s: log %s", tt.key, f.logs.String())
 		}
 	}
