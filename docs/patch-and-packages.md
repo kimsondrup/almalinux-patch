@@ -64,17 +64,24 @@ fails. That is the signal to retire the repository (see
 | RPM release | `<kernel release>.<build>` | `741.29.1.el9_9.3` |
 | Binary package | `kmod-cachefiles-<uname -r>` | `kmod-cachefiles-5.14.0-741.29.1.el9_9.x86_64` |
 | GitHub release and tag | the source RPM's name-version-release | `cachefiles-kmod-5.14.0-741.29.1.el9_9.3` |
+| Meta package release | commits that changed its spec or its files, then the number of kernels it lists ([publish.sh](../scripts/publish.sh)) | `2-2.3` |
+| Its GitHub release and tag | its name-version-release | `kmod-cachefiles-2-2.3` |
 
 A new version of the patch is a new commit to `patches/`, which raises the
 build number, so the newest kernels are built again and get a newer release.
 A new module certificate does the same: every module signature names it.
+
+The meta package's release changes only when the package would: when its
+spec or files change, or a kernel joins the repository. A publish that
+changes neither takes the signed package from its GitHub release, and builds
+and signs nothing.
 
 ## The packages
 
 | Package | Built by | What it is |
 |---|---|---|
 | `kmod-cachefiles-<uname -r>` | [rpm/cachefiles-kmod.spec](../rpm/cachefiles-kmod.spec), once per kernel and architecture | The patched module for exactly that kernel, in `/lib/modules/<kernel>/extra/cachefiles/`. It requires that kernel and is removed with it. |
-| `kmod-cachefiles` | [rpm/kmod-cachefiles.spec](../rpm/kmod-cachefiles.spec), regenerated on every publish | One `Requires: (kmod-cachefiles-X if kernel-uname-r = X)` per kernel in the repository, so dnf adds the module for each installed kernel. Contains the dnf plugin. |
+| `kmod-cachefiles` | [rpm/kmod-cachefiles.spec](../rpm/kmod-cachefiles.spec), by publish.sh when its release is new | One `Requires: (kmod-cachefiles-X if kernel-uname-r = X)` per kernel in the repository, so dnf adds the module for each installed kernel. Contains the dnf plugin. |
 | `cachefiles-kmod` (source) | make-srpm.sh | The reconstructed source plus the patch; in the disabled `kmod-cachefiles-source` repository. |
 
 ### Why the patched module wins

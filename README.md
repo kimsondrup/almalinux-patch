@@ -16,6 +16,10 @@ updates as usual.
 
 ## Install
 
+The repository is at
+[kimsondrup.github.io/almalinux-patch](https://kimsondrup.github.io/almalinux-patch/),
+which also lists every package with a filter.
+
 ```sh
 sudo curl -fsSLo /etc/yum.repos.d/kmod-cachefiles.repo \
     https://kimsondrup.github.io/almalinux-patch/kmod-cachefiles.repo
@@ -130,8 +134,8 @@ On a schedule, a GitHub Actions workflow
 For each one it reconstructs the exact source of AlmaLinux's `cachefiles.ko`
 and proves it by comparing `srcversion`, adds the patch, builds the module for
 x86_64 and aarch64, and boots it in a VM with Secure Boot on. Only then does
-it sign the packages, release them on GitHub and regenerate the repository on
-GitHub Pages.
+it sign the packages, release them on GitHub and regenerate the
+[repository on GitHub Pages](https://kimsondrup.github.io/almalinux-patch/).
 
 No signing key is in GitHub. The module, the packages and the repodata are
 signed by a function on Scaleway that holds the keys in Scaleway Key Manager

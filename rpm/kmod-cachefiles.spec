@@ -3,12 +3,13 @@
 # kernels and builds arrive. Its dnf plugin (kmod_cachefiles.py) holds back
 # new kernels until their build is published.
 #
-# This is a template: scripts/publish.sh fills in @RELEASE@ and one
+# This is a template: scripts/publish.sh fills in @RELEASE@, which grows
+# when the package changes, and one
 #   Requires: (kmod-cachefiles-<uname -r> if kernel-uname-r = <uname -r>)
 # line per kernel in the repository, and builds it for each architecture.
 
 Name:           kmod-cachefiles
-Version:        1
+Version:        2
 Release:        @RELEASE@
 Summary:        Patched cachefiles.ko for every installed AlmaLinux kernel
 License:        Apache-2.0

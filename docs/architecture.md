@@ -119,8 +119,9 @@ These decisions shape the rest; the other documents refer back to them.
 - **Fail fast.** The signer and the telemetry function check the cheapest
   and safest things first, and nothing in a request is read before the token
   is verified. A token cannot make them fetch any URL.
-- **Everything published is regenerable.** Releases are the store; Pages,
-  repodata and the meta package are rebuilt from them each time.
+- **Everything published is regenerable.** Releases are the store, the
+  meta package's included; Pages and repodata are rebuilt from them each
+  time.
 - **Prove, then publish.** A kernel's packages go out only after its module
   source is proven to be AlmaLinux's, its signatures are checked with
   AlmaLinux's own tools, and it has booted with Secure Boot on.

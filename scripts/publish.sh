@@ -5,6 +5,7 @@
 #  2. upload them to one GitHub release per build, named after the SRPM
 #  3. download every released package, refuse any without a valid signature
 #     of ours (when KMOD_SIGN is set), add the kmod-cachefiles meta package
+#     (built and signed only when it changed, else taken from its release)
 #     and write the repository site:
 #       <site>/kmod-cachefiles.repo, RPM-GPG-KEY-kmod-cachefiles, index.html
 #       <site>/el9/{x86_64,aarch64,source}/  packages and repodata
@@ -28,7 +29,7 @@
 #   PAGES_URL               base URL of the site (default: asked from GitHub)
 #
 # Runs on AlmaLinux 9 with createrepo_c, rpm-build, python3-rpm-macros, rpm-sign,
-# gh and jq.
+# gh, jq and git, in a clone with full history.
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -82,8 +83,8 @@ sign_rpms() {
 # without our signature, and so does the site.
 require_ours() {
   [[ $signing == 1 && $# -gt 0 ]] || return 0
-  local db=$work/rpmdb f out bad=()
-  mkdir "$db"
+  local db f out bad=()
+  db=$(mktemp -d -p "$work")
   rpmdb --dbpath "$db" --initdb
   rpmkeys --dbpath "$db" --import "$KMOD_SIGN_KEYS/RPM-GPG-KEY-kmod-cachefiles"
   for f; do
@@ -160,28 +161,66 @@ for f in "${pkgs[@]}"; do
   mv "$f" "$dir/"
 done
 
+# The meta package's release is the number of commits to the files it is
+# built from, then the number of kernels it lists, so it changes exactly when
+# the package would; a change to how this loop fills in the template must
+# touch the spec as well. A release already out is taken from its GitHub
+# release, kmod-cachefiles-<version>-<release>, instead of being built and
+# signed again.
 url=https://github.com/$GITHUB_REPOSITORY
-stamp=$(date -u +%Y%m%d%H%M%S)
+meta_commits=$(commits rpm/kmod-cachefiles.spec rpm/kmod_cachefiles.py rpm/kmod_cachefiles.conf rpm/LICENSE)
 for dir in "$site"/el*/*/; do
   dir=${dir%/}
   arch=${dir##*/}
   [[ $arch != source ]] || continue
+  mapfile -t names < <(for f in "$dir"/kmod-cachefiles-*.el*.rpm; do rpmq '%{NAME}\n' "$f"; done | sort -uV)
   requires=$(
-    for f in "$dir"/kmod-cachefiles-*.el*.rpm; do rpmq '%{NAME}\n' "$f"; done | sort -uV |
-      while read -r name; do
-        echo "Requires:       ($name if kernel-uname-r = ${name#kmod-cachefiles-})"
-      done
+    for name in "${names[@]}"; do
+      echo "Requires:       ($name if kernel-uname-r = ${name#kmod-cachefiles-})"
+    done
   )
   spec=$(<"$TOP/rpm/kmod-cachefiles.spec")
-  spec=${spec//@RELEASE@/$stamp}
+  spec=${spec//@RELEASE@/$meta_commits.${#names[@]}}
   spec=${spec//@URL@/$url}
   spec=${spec//@REQUIRES@/$requires}
   printf '%s\n' "$spec" >"$work/kmod-cachefiles.spec"
+  vr=$(rpmspec -q --srpm --qf '%{VERSION}-%{RELEASE}' "$work/kmod-cachefiles.spec")
+  tag=kmod-cachefiles-$vr
+  file=$tag.$arch.rpm
+
+  assets=
+  if [[ -z $local_only ]]; then
+    assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+  fi
+  if grep -qxF "$file" <<<"$assets"; then
+    gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir "$dir"
+    require_ours "$dir/$file"
+    # The release counts kernels without naming them: once every release of
+    # a kernel is deleted, the same count can stand for other kernels.
+    listed=$(rpmq '[%{REQUIRENAME}\n]' "$dir/$file" | sed -n 's/^(\(kmod-cachefiles-[^ ]*\) if .*/\1/p' | sort -uV)
+    [[ $listed == "$(printf '%s\n' "${names[@]}")" ]] ||
+      die "release $tag lists other kernels than the repository has; commit a change to rpm/kmod-cachefiles.spec to give the meta package a new release"
+    log "kmod-cachefiles $vr ($arch) is unchanged: taken from release $tag"
+    continue
+  fi
+
   rpmbuild -bb --quiet --target "$arch" \
     --define "_topdir $work/meta" --define "_sourcedir $TOP/rpm" --define "_rpmdir $dir" \
     --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' \
     "$work/kmod-cachefiles.spec"
-  sign_rpms "$dir/kmod-cachefiles-1-$stamp.$arch.rpm"
+  sign_rpms "$dir/$file"
+  if [[ -n $local_only ]]; then
+    continue
+  elif [[ -n $assets ]]; then
+    log "Adding $file to release $tag"
+    gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$dir/$file"
+  else
+    log "Creating release $tag"
+    gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "${GITHUB_SHA:?}" --latest=false \
+      --title "kmod-cachefiles $vr" \
+      --notes "The kmod-cachefiles meta package. Install it from the dnf repository; see the README." \
+      "$dir/$file"
+  fi
 done
 
 for dir in "$site"/el*/*/; do
@@ -230,6 +269,25 @@ enabled=0
 $gpgcheck
 EOF
 
+# One table row per package on the site, newest kernel first and the meta
+# package above them all; within a kernel, newest build first.
+package_rows() {
+  local f name version release arch built kernel build
+  for f in "$site"/el*/*/*.rpm; do
+    IFS=$'\t' read -r name version release arch built < <(rpmq '%{NAME}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{BUILDTIME}\n' "$f")
+    case $name in
+      kmod-cachefiles) kernel=all build=$release ;;
+      kmod-cachefiles-*) kernel=${name#kmod-cachefiles-} build=${release##*.} ;;
+      cachefiles-kmod) kernel=$version-${release%.*} build=${release##*.} arch=source ;;
+      *) die "no row for package $f" ;;
+    esac
+    kernel=${kernel%."$arch"}
+    printf '%s\t%s\t%s\t<tr><td><a href="%s">%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n' \
+      "$kernel" "$build" "$arch" "${f#"$site"/}" "${f##*/}" "$kernel" "$arch" "$build" \
+      "$(numfmt --to=iec-i --suffix=B "$(stat -c %s "$f")")" "$(date -u -d "@$built" +%F)"
+  done | sort -t $'\t' -k1,1Vr -k2,2Vr -k3,3 | cut -f4-
+}
+
 {
   cat <<EOF
 <!DOCTYPE html>
@@ -239,11 +297,18 @@ EOF
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kmod-cachefiles: patched cachefiles.ko for AlmaLinux</title>
 <style>
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #1f2328; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 72rem; margin: 2rem auto; padding: 0 1rem; color: #1f2328; }
   pre { background: #f6f8fa; padding: .75rem 1rem; overflow-x: auto; border-radius: 6px; }
-  code { font: 14px ui-monospace, monospace; }
-  table { border-collapse: collapse; } td, th { padding: .2rem .8rem .2rem 0; text-align: left; }
+  code, td:first-child { font: 14px ui-monospace, monospace; }
   .warn { background: #fff8c5; padding: .5rem 1rem; border-radius: 6px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: .35rem 1rem .35rem 0; text-align: left; white-space: nowrap; }
+  thead th { border-bottom: 2px solid #d0d7de; }
+  tbody td { border-bottom: 1px solid #eaeef2; }
+  tbody tr:hover { background: #f6f8fa; }
+  input[type=search] { font: inherit; padding: .3rem .6rem; width: 22rem; max-width: 100%; border: 1px solid #d0d7de; border-radius: 6px; }
+  #count { color: #59636e; margin-left: .5rem; }
 </style>
 </head>
 <body>
@@ -258,15 +323,44 @@ EOF
 <pre><code>sudo dnf config-manager --add-repo ${pages_url}kmod-cachefiles.repo
 sudo dnf install kmod-cachefiles</code></pre>
 <p>Read the <a href="$url#readme">README</a> before you install it.</p>
-<h2>Kernels</h2>
-<table>
-<tr><th>Package</th><th>Build</th></tr>
+<h2>Packages</h2>
 EOF
-  for f in "$site"/el*/*/kmod-cachefiles-*.el*.rpm; do
-    printf '<tr><td><a href="%s">%s</a></td><td>%s</td></tr>\n' \
-      "${f#"$site"/}" "$(rpmq '%{NAME}' "$f")" "$(rpmq '%{RELEASE}' "$f" | sed 's/.*\.//')"
-  done | sort -rV
-  echo '</table>'
+  cat <<'EOF'
+<p class="filter" hidden><label for="filter">Filter</label>
+<input id="filter" type="search" placeholder="741.29 x86_64" autocomplete="off">
+<span id="count"></span></p>
+<div class="scroll">
+<table id="packages">
+<thead><tr><th>File</th><th>Kernel</th><th>Arch</th><th>Build</th><th>Size</th><th>Built</th></tr></thead>
+<tbody>
+EOF
+  package_rows
+  cat <<'EOF'
+</tbody>
+</table>
+</div>
+<script>
+// Shows the rows that contain every word typed in the filter.
+const filter = document.getElementById("filter");
+const count = document.getElementById("count");
+const rows = Array.from(document.querySelectorAll("#packages tbody tr"), (row) => ({
+  row,
+  text: Array.from(row.cells, (cell) => cell.textContent).join(" ").toLowerCase(),
+}));
+function apply() {
+  const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  for (const { row, text } of rows) {
+    row.hidden = !words.every((word) => text.includes(word));
+    if (!row.hidden) shown++;
+  }
+  count.textContent = shown + " of " + rows.length + " packages";
+}
+filter.addEventListener("input", apply);
+document.querySelector(".filter").hidden = false;
+apply();
+</script>
+EOF
   echo "<p>Updated $(date -u '+%Y-%m-%d %H:%M UTC').</p>"
   echo '</body>'
   echo '</html>'

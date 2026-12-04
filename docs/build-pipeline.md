@@ -126,15 +126,18 @@ sequenceDiagram
 1. Signs the packages this run built, never one taken from a release.
 2. Uploads them to one GitHub release per build, `cachefiles-kmod-<nvr>`.
 3. Downloads every package from every release, and stops unless each
-   carries a valid signature by the `rpm` key; builds and signs the
-   `kmod-cachefiles` meta package for the full list of kernels, runs
-   `createrepo_c`, and signs each `repomd.xml`.
+   carries a valid signature by the `rpm` key; adds the `kmod-cachefiles`
+   meta package for the full list of kernels, runs `createrepo_c`, and
+   signs each `repomd.xml`. The meta package is built, signed and released
+   as `kmod-cachefiles-<nvr>` only when its
+   [release](patch-and-packages.md#versions-and-names) is new; otherwise it
+   comes from that release, checked like the others.
 
 ```
 kmod-cachefiles.repo           the dnf repository definition
 RPM-GPG-KEY-kmod-cachefiles    OpenPGP public key (packages and repodata)
 kmod-cachefiles-mok.der        module certificate, for mokutil
-index.html
+index.html                     install commands, and every package in a table with a filter
 el9/
   x86_64/   aarch64/           packages, repodata/, repomd.xml.asc
   source/                      source RPMs
