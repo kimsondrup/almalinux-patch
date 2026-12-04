@@ -60,13 +60,14 @@ fails. That is the signal to retire the repository (see
 | Thing | Format | Example |
 |---|---|---|
 | Kernel version | `<version>-<release>` as AlmaLinux names it | `5.14.0-741.29.1.el9_9` |
-| Build number (`PKGREL`) | commits that changed `patches/` or `rpm/cachefiles-kmod.spec` ([lib.sh: pkgrel](../scripts/lib.sh)) | `3` |
+| Build number (`PKGREL`) | commits that changed `patches/`, `rpm/cachefiles-kmod.spec` or the module certificate ([lib.sh: pkgrel](../scripts/lib.sh)) | `3` |
 | RPM release | `<kernel release>.<build>` | `741.29.1.el9_9.3` |
 | Binary package | `kmod-cachefiles-<uname -r>` | `kmod-cachefiles-5.14.0-741.29.1.el9_9.x86_64` |
 | GitHub release and tag | the source RPM's name-version-release | `cachefiles-kmod-5.14.0-741.29.1.el9_9.3` |
 
 A new version of the patch is a new commit to `patches/`, which raises the
 build number, so the newest kernels are built again and get a newer release.
+A new module certificate does the same: every module signature names it.
 
 ## The packages
 

@@ -20,8 +20,13 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
 
-// UserID names the RPM signing key.
-const UserID = "kmod-cachefiles RPM signing key"
+// UserID names the RPM signing key: "Name (Comment)", made from the parts
+// because go-crypto refuses parentheses in a name.
+const (
+	Name    = "kmod-cachefiles RPM signing key"
+	Comment = "kimsondrup"
+	UserID  = Name + " (" + Comment + ")"
+)
 
 func config(now time.Time) *packet.Config {
 	deterministic := false
@@ -53,11 +58,11 @@ func signingKey(pub *packet.PublicKey, signer crypto.Signer) *packet.PrivateKey 
 }
 
 // NewPublicKey returns the ASCII-armored public key of signer: a v4 RSA
-// primary key with the creation time created, one user ID, and a
-// self-signature made through signer. The same signer and created always
-// give the same key ID; created should be the Key Manager key's creation
-// time.
-func NewPublicKey(signer crypto.Signer, created time.Time, userID string) ([]byte, error) {
+// primary key with the creation time created, one user ID made of name and
+// comment, and a self-signature made through signer. The same signer and
+// created always give the same key ID; created should be the Key Manager
+// key's creation time.
+func NewPublicKey(signer crypto.Signer, created time.Time, name, comment string) ([]byte, error) {
 	pub, err := rsaPublic(signer)
 	if err != nil {
 		return nil, err
@@ -69,7 +74,7 @@ func NewPublicKey(signer crypto.Signer, created time.Time, userID string) ([]byt
 		PrivateKey: signingKey(pk, signer),
 		Identities: map[string]*openpgp.Identity{},
 	}
-	if err := e.AddUserId(userID, "", "", config(created)); err != nil {
+	if err := e.AddUserId(name, comment, "", config(created)); err != nil {
 		return nil, fmt.Errorf("pgp: self-signature: %w", err)
 	}
 	var buf bytes.Buffer

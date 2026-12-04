@@ -252,7 +252,7 @@ tampered
 		}
 
 		It("names the certificate's issuer as signer, and SHA-256", func(ctx SpecContext) {
-			Expect(modinfo(ctx, "signer", "ours.ko")).To(Equal("kmod-cachefiles module signing key"))
+			Expect(modinfo(ctx, "signer", "ours.ko")).To(Equal("kmod-cachefiles module signing key (kimsondrup)"))
 			Expect(modinfo(ctx, "sig_hashalgo", "ours.ko")).To(Equal("sha256"))
 		})
 

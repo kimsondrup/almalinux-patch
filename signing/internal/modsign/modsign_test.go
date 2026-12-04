@@ -17,7 +17,7 @@ var created = time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 
 func cert(t *testing.T, name string) *x509.Certificate {
 	t.Helper()
-	der, err := NewCertificate(testkeys.Signer(name), created, CommonName)
+	der, err := NewCertificate(testkeys.Signer(name), created, Subject)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,8 +30,8 @@ func cert(t *testing.T, name string) *x509.Certificate {
 
 func TestCertificate(t *testing.T) {
 	s := testkeys.Signer("module")
-	a, _ := NewCertificate(s, created, CommonName)
-	b, _ := NewCertificate(s, created, CommonName)
+	a, _ := NewCertificate(s, created, Subject)
+	b, _ := NewCertificate(s, created, Subject)
 	if !bytes.Equal(a, b) {
 		t.Error("the certificate is not reproducible")
 	}
@@ -46,7 +46,7 @@ func TestCertificate(t *testing.T) {
 	if len(c.UnknownExtKeyUsage) != 1 || !c.UnknownExtKeyUsage[0].Equal(asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 2312, 16, 1, 2}) {
 		t.Fatalf("module signing EKU missing: %v", c.UnknownExtKeyUsage)
 	}
-	if c.Subject.CommonName != CommonName || !c.NotBefore.Equal(created) {
+	if c.Subject.String() != Subject.String() || !c.NotBefore.Equal(created) {
 		t.Fatalf("subject %v, not before %v", c.Subject, c.NotBefore)
 	}
 }

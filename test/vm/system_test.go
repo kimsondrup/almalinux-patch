@@ -94,14 +94,16 @@ func kernelLog(ctx context.Context) string {
 }
 
 // keyDescription returns how the kernel names the key of the certificate:
-// its subject and its subject key ID (crypto/asymmetric_keys/
-// x509_public_key.c). It names this very certificate, not only one of the
-// same subject.
+// its subject, "O: CN" for a common name that does not start like the
+// organization (x509_fabricate_name in crypto/asymmetric_keys/
+// x509_cert_parser.c), and its subject key ID (x509_public_key.c). It names
+// this very certificate, not only one of the same subject.
 func keyDescription(der []byte) string {
 	GinkgoHelper()
 	cert, err := x509.ParseCertificate(der)
 	Expect(err).NotTo(HaveOccurred())
-	return cert.Subject.CommonName + ": " + hex.EncodeToString(cert.SubjectKeyId)
+	Expect(cert.Subject.Organization).To(HaveLen(1), "the certificate's organizations")
+	return cert.Subject.Organization[0] + ": " + cert.Subject.CommonName + ": " + hex.EncodeToString(cert.SubjectKeyId)
 }
 
 func srcversion(ctx context.Context, module string) string {

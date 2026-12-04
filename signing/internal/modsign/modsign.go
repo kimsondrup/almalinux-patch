@@ -30,8 +30,11 @@ import (
 // Magic ends every signed module.
 const Magic = "~Module signature appended~\n"
 
-// CommonName names the module signing certificate.
-const CommonName = "kmod-cachefiles module signing key"
+// Subject names the module signing certificate.
+var Subject = pkix.Name{
+	CommonName:   "kmod-cachefiles module signing key (kimsondrup)",
+	Organization: []string{"https://github.com/kimsondrup/almalinux-patch"},
+}
 
 // idPKCS7 is PKEY_ID_PKCS7 in struct module_signature.
 const idPKCS7 = 2
@@ -87,7 +90,7 @@ func Sign(module []byte, cert *x509.Certificate, signer crypto.Signer) ([]byte, 
 // with the extensions efikeygen --module gives a module signing key. The
 // serial number and dates derive from the key and created, so the same key
 // always gives the same certificate.
-func NewCertificate(signer crypto.Signer, created time.Time, commonName string) ([]byte, error) {
+func NewCertificate(signer crypto.Signer, created time.Time, subject pkix.Name) ([]byte, error) {
 	pub, ok := signer.Public().(*rsa.PublicKey)
 	if !ok {
 		return nil, fmt.Errorf("modsign: signer key is %T, not RSA", signer.Public())
@@ -98,7 +101,7 @@ func NewCertificate(signer crypto.Signer, created time.Time, commonName string) 
 	redHatModuleSigning := asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 2312, 16, 1, 2}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: commonName},
+		Subject:               subject,
 		NotBefore:             created.UTC().Truncate(time.Second),
 		NotAfter:              time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), // RFC 5280: no expiry
 		KeyUsage:              x509.KeyUsageDigitalSignature,

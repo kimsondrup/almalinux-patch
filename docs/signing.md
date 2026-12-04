@@ -17,8 +17,8 @@ goes through who can do what.
 
 | Key Manager key | Signs | Public half in `keys/` | Users get it from |
 |---|---|---|---|
-| `kmod-cachefiles-module` | `cachefiles.ko`, for Secure Boot | `kmod-cachefiles-mok.der`, an X.509 certificate with common name "kmod-cachefiles module signing key" | the site, for `mokutil --import` |
-| `kmod-cachefiles-rpm` | packages and repodata | `RPM-GPG-KEY-kmod-cachefiles`, an OpenPGP v4 key | the site, `gpgkey=` in the `.repo` file |
+| `kmod-cachefiles-module` | `cachefiles.ko`, for Secure Boot | `kmod-cachefiles-mok.der`, an X.509 certificate named "kmod-cachefiles module signing key (kimsondrup)", organization "https://github.com/kimsondrup/almalinux-patch" | the site, for `mokutil --import` |
+| `kmod-cachefiles-rpm` | packages and repodata | `RPM-GPG-KEY-kmod-cachefiles`, an OpenPGP v4 key named "kmod-cachefiles RPM signing key (kimsondrup)" | the site, `gpgkey=` in the `.repo` file |
 | `kmod-cachefiles-release` | manifests of function releases | `release-signing-key.pem` | the redeployer's configuration |
 
 `keys/` is written by `signing-admin export-keys` and committed;

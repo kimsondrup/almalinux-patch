@@ -24,12 +24,13 @@ alma_minor() {
 el_major() { local m; m=$(alma_minor "$1"); echo "el${m%%.*}"; }
 
 # The build number that goes into the RPM release: the number of commits that
-# touched the patches or the kmod spec. It grows whenever the patch set
-# changes, so rebuilt RPMs upgrade the earlier ones. Needs full git history.
+# touched the patches, the kmod spec or the module certificate, which every
+# module signature names. It grows whenever one changes, so rebuilt RPMs
+# upgrade the earlier ones. Needs full git history.
 pkgrel() {
   local n
-  n=$(git -C "$TOP" rev-list --count HEAD -- patches rpm/cachefiles-kmod.spec)
-  [[ $n -gt 0 ]] || die "no commit touches patches/ or rpm/cachefiles-kmod.spec (shallow clone?)"
+  n=$(git -C "$TOP" rev-list --count HEAD -- patches rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der)
+  [[ $n -gt 0 ]] || die "no commit touches patches/, rpm/cachefiles-kmod.spec or keys/kmod-cachefiles-mok.der (shallow clone?)"
   echo "$n"
 }
 

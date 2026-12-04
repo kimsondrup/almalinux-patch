@@ -15,11 +15,11 @@ var created = time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 
 func TestSignAndVerify(t *testing.T) {
 	s := testkeys.Signer("rpm")
-	pub, err := NewPublicKey(s, created, UserID)
+	pub, err := NewPublicKey(s, created, Name, Comment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := NewPublicKey(s, created, UserID)
+	again, _ := NewPublicKey(s, created, Name, Comment)
 	if !bytes.Equal(pub, again) {
 		t.Error("the public key is not reproducible")
 	}
@@ -62,7 +62,7 @@ func TestSignAndVerify(t *testing.T) {
 }
 
 func TestLoadRejectsOtherKey(t *testing.T) {
-	pub, err := NewPublicKey(testkeys.Signer("rpm"), created, UserID)
+	pub, err := NewPublicKey(testkeys.Signer("rpm"), created, Name, Comment)
 	if err != nil {
 		t.Fatal(err)
 	}

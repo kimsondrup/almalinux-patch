@@ -113,9 +113,9 @@ func parse(key string, data []byte) (*rsa.PublicKey, error) {
 func Make(key string, signer crypto.Signer, created time.Time) ([]byte, error) {
 	switch key {
 	case RPM:
-		return pgp.NewPublicKey(signer, created, pgp.UserID)
+		return pgp.NewPublicKey(signer, created, pgp.Name, pgp.Comment)
 	case Module:
-		return modsign.NewCertificate(signer, created, modsign.CommonName)
+		return modsign.NewCertificate(signer, created, modsign.Subject)
 	case Release:
 		der, err := x509.MarshalPKIXPublicKey(signer.Public())
 		if err != nil {
