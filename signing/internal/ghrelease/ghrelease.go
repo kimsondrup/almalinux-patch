@@ -36,8 +36,9 @@ func New() *Client {
 	}
 }
 
-// Versions lists the release versions, from the signer-v* tags. One API
-// call, well inside the unauthenticated rate limit.
+// Versions lists the release versions, from the tags that start with
+// release.TagPrefix. One API call, well inside the unauthenticated rate
+// limit.
 func (c *Client) Versions(ctx context.Context) ([]string, error) {
 	url := fmt.Sprintf("%s/repos/%s/git/matching-refs/tags/%s", c.API, c.Repo, release.TagPrefix)
 	data, err := c.get(ctx, url, 4<<20, "application/vnd.github+json")

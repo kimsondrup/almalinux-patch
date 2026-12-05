@@ -102,6 +102,8 @@ func TestKeyFor(t *testing.T) {
 		{job("build.yml", "publish"), "rpm"},
 		{job("release.yml", ""), "release"},
 		{job("release.yml", "publish"), ""},
+		{job("function-release.yml", ""), "release"},
+		{job("function-release.yml", "publish"), ""},
 		{job("build.yml", "github-pages"), ""},
 		{job("ci.yml", ""), ""},
 	} {

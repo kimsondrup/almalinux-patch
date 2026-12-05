@@ -8,10 +8,10 @@ checking the job's OIDC token: which repository, branch, workflow and
 environment the job runs in.
 
 So whoever wants a signature must get code onto `main`, which only changes
-through pull requests that pass the checks (the
+through pull requests, a diff read before it is merged (the
 [ruleset](../.github/rulesets/main.json)), or into the Scaleway account. A
-GitHub token, a fork or a pull request is not enough. [Security](security.md)
-goes through who can do what.
+workflow's `GITHUB_TOKEN`, a fork or a pull request's own run is not enough.
+[Security](security.md) goes through who can do what.
 
 ## The keys
 

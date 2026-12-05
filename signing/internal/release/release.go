@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	// TagPrefix starts the Git tag of each release: signer-v1.2.3.
-	TagPrefix = "signer-v"
+	// TagPrefix starts the Git tag of each release: function-v1.2.3.
+	TagPrefix = "function-v"
 	// ManifestName and SignatureName are release assets.
 	ManifestName  = "manifest.json"
 	SignatureName = "manifest.json.sig"
