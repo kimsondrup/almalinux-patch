@@ -24,7 +24,7 @@ flowchart TD
   push --> settings["6. apply-github-settings.sh<br/>repository settings"]
   push --> pages["7. turn on Pages<br/>(GitHub Actions as source)"]
   settings & pages --> run["8. gh workflow run build.yml"]
-  push -.-> first["release.yml makes the first<br/>function release, deployed at the<br/>redeployer's next update run"]
+  push -.-> first["function-release.yml makes the first<br/>function release, deployed at the<br/>redeployer's next update run"]
   setup -.-> tele["optional: signing-admin telemetry<br/>(Sentry DSN on stdin)"]
 ```
 
@@ -62,9 +62,10 @@ flowchart TD
 
 4. **Put the URLs** in [config.env](../config.env) as `SIGNER_URL` and
    `TELEMETRY_URL`. Commit `keys/` and `config.env`.
-5. **Push** to `main`. The push changes `signing/`, so `release.yml` makes
-   the first function release, and the redeployer replaces `0.0.0-local` with
-   it at its next update run. To deploy it at once:
+5. **Push** to `main`. The push changes `signing/`, so
+   `function-release.yml` makes the first function release, and the
+   redeployer replaces `0.0.0-local` with it at its next update run. To
+   deploy it at once:
    `go -C signing run ./cmd/signing-admin deploy --release 1.0.0`.
 6. **Protect `main`** and apply the other repository settings signing
    relies on: `scripts/apply-github-settings.sh`. Its header comment lists

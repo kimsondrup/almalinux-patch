@@ -40,17 +40,18 @@ flowchart LR
 Only these can make the signer sign:
 
 1. **Code on `main`** of this repository, running in `build.yml` or
-   `release.yml` on a GitHub-hosted runner, with the `publish` environment
-   for the package key. `main` only changes through pull requests, with
-   signed commits, no force push, no deletion and nobody exempt
-   ([ruleset](../.github/rulesets/main.json)). The ruleset also requires the
-   `go`, `el9` and `lint` checks and the VM test (`vm`), but a pull request's
-   checks run its own workflow files, so they catch mistakes, not a change
-   made to pass them.
+   `function-release.yml` on a GitHub-hosted runner, with the `publish`
+   environment for the package key. `main` only changes through pull
+   requests, with signed commits, no force push, no deletion and nobody
+   exempt ([ruleset](../.github/rulesets/main.json)). The ruleset also
+   requires the `go`, `el9` and `lint` checks and the VM test (`vm`), but a
+   pull request's checks run its own workflow files, so they catch mistakes,
+   not a change made to pass them.
 2. **The Scaleway account.** Whoever can deploy the signer can make it sign
    anything. That is why no deploy credential is in GitHub: the redeployer
    holds the only one, on Scaleway, and it only deploys releases signed with
-   the release key, which in turn only `release.yml` on `main` can use.
+   the release key, which in turn only `function-release.yml` on `main` can
+   use.
 
 ## Who can do what
 

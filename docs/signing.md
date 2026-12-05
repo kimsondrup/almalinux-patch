@@ -57,7 +57,7 @@ and then:
 |---|---|---|---|
 | `module` | `build.yml` | none | sign: it builds nothing, and signs only the modules that two token-less module jobs built byte for byte the same |
 | `rpm` | `build.yml` | `publish` | publish |
-| `release` | `release.yml` | none | release |
+| `release` | `function-release.yml` | none | release |
 
 A job in any other environment, such as `github-pages` for the deploy job,
 gets nothing. The `publish` environment only accepts deployments from
@@ -130,7 +130,7 @@ The signatures it makes:
 |---|---|---|---|
 | `kmod-sign module FILE.ko` | PKCS#7 SignedData appended to the module, as the kernel's `sign-file` makes it | smallstep/pkcs7 | rpmbuild, through `%{kmod_sign_cmd}` in the spec |
 | `kmod-sign openpgp` and as `gpg` | detached OpenPGP v4 signature | ProtonMail/go-crypto | `rpmsign` (as `__gpg`), `repomd.xml.asc` |
-| `kmod-sign blob --key release` | raw RSA signature | Go standard library | release.yml, `manifest.json.sig` |
+| `kmod-sign blob --key release` | raw RSA signature | Go standard library | function-release.yml, `manifest.json.sig` |
 
 Every command, these and the others, is in the usage at the top of
 [main.go](../signing/cmd/kmod-sign/main.go), with its arguments.

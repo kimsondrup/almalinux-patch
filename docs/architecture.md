@@ -19,7 +19,7 @@ flowchart LR
   subgraph github["GitHub"]
     main["main branch<br/>(ruleset)"]
     build["build.yml"]
-    release["release.yml"]
+    release["function-release.yml"]
     runs["telemetry.yml"]
     releases[("Releases<br/>RPMs, function zips")]
     pages["Pages<br/>dnf repository"]
@@ -55,7 +55,7 @@ flowchart LR
 | The patch and the packaging | [patches/](../patches/), [rpm/](../rpm/) | The kernel patch and its backports, the spec of the per-kernel module package, the meta package and its dnf plugin. | [Patch and packages](patch-and-packages.md) |
 | Build workflow | [build.yml](../.github/workflows/build.yml), [scripts/](../scripts/) | On its schedule (`on.schedule` in build.yml): finds new kernels, rebuilds AlmaLinux's module source, builds, signs, tests in a Secure Boot VM, publishes. | [Build pipeline](build-pipeline.md) |
 | Checks workflow | [checks.yml](../.github/workflows/checks.yml) | Tests and lint on every pull request; the ruleset requires them. | [Testing](testing.md) |
-| GitHub releases | `cachefiles-kmod-*`, `signer-v*` | The permanent store: one release per kernel build, one per version of the functions. | |
+| GitHub releases | `cachefiles-kmod-*`, `function-v*` | The permanent store: one release per kernel build, one per version of the functions. | |
 | GitHub Pages | `https://kimsondrup.github.io/almalinux-patch/` | The dnf repository, regenerated from the releases on every run. | [Build pipeline](build-pipeline.md#the-site) |
 | Key Manager | Scaleway project `almalinux-patch-signing` | RSA keys that cannot be exported: `rpm`, `module`, `release`. | [Signing](signing.md) |
 | signer | Scaleway function, public | Signs one SHA-256 digest with the one key a job may use, after checking the job's GitHub OIDC token. | [Signing](signing.md) |
@@ -86,8 +86,8 @@ flowchart LR
 ```mermaid
 flowchart LR
   pr["Renovate or a person<br/>changes signing/"] --> merge["merged to main"]
-  merge --> rel["release.yml builds the zip,<br/>signs its manifest"]
-  rel --> gh["GitHub release<br/>signer-vX.Y.Z"]
+  merge --> rel["function-release.yml builds the zip,<br/>signs its manifest"]
+  rel --> gh["GitHub release<br/>function-vX.Y.Z"]
   gh --> redeploy["redeployer checks the signature,<br/>deploys (at its next update run)"]
   sched["the refresh<br/>schedule"] --> rebuild["redeployer rebuilds the functions<br/>on the newest Go runtime patch"]
 ```
@@ -103,7 +103,7 @@ Nothing has to be backed up except what Scaleway and GitHub already keep.
 | Private keys | Key Manager, not exportable | no: losing them means new keys and re-enrolling the certificate on every machine |
 | Built packages | GitHub releases `cachefiles-kmod-*` | yes, by building again (`PKGREL` stays the same) |
 | The dnf repository | GitHub Pages | yes: every run rebuilds it from the releases |
-| Function code that runs | GitHub releases `signer-v*` | yes |
+| Function code that runs | GitHub releases `function-v*` | yes |
 | Function settings, IAM, crons | Scaleway | yes: `signing-admin setup` corrects any drift |
 | Function API keys | function secrets only | yes: `signing-admin setup --rotate-api-keys` |
 | Sentry settings | function secrets only | yes: `signing-admin telemetry` |
@@ -135,7 +135,7 @@ These decisions shape the rest; the other documents refer back to them.
 .agents/skills/      skills for coding agents, one directory each
 .claude/skills/      a symlink to each of them, for Claude Code
 .github/
-  workflows/         build, checks, signer release, telemetry
+  workflows/         build, checks, function release, telemetry
   rulesets/          the main branch ruleset
   renovate.json5
 config.env           which AlmaLinux releases, kernels and architectures; service URLs
