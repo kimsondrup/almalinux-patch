@@ -12,18 +12,18 @@ import (
 func server(t *testing.T) (*Client, *[]string) {
 	var paths []string
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /repos/o/r/git/matching-refs/tags/signer-v", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/o/r/git/matching-refs/tags/function-v", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[
-			{"ref": "refs/tags/signer-v1.0.0"},
-			{"ref": "refs/tags/signer-v1.10.2"},
-			{"ref": "refs/tags/signer-v1.2.0-rc1"},
-			{"ref": "refs/tags/signer-v01.0.0"},
-			{"ref": "refs/tags/signer-vfoo"},
-			{"ref": "refs/tags/signer-v2.0.0/../x"},
-			{"ref": "refs/heads/signer-v3.0.0"}
+			{"ref": "refs/tags/function-v1.0.0"},
+			{"ref": "refs/tags/function-v1.10.2"},
+			{"ref": "refs/tags/function-v1.2.0-rc1"},
+			{"ref": "refs/tags/function-v01.0.0"},
+			{"ref": "refs/tags/function-vfoo"},
+			{"ref": "refs/tags/function-v2.0.0/../x"},
+			{"ref": "refs/heads/function-v3.0.0"}
 		]`))
 	})
-	mux.HandleFunc("GET /o/r/releases/download/signer-v1.0.0/{name}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /o/r/releases/download/function-v1.0.0/{name}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("name") {
 		case "small":
 			w.Write([]byte("12345"))

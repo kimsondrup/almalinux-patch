@@ -87,6 +87,10 @@ var Default = Policy{
 		{Key: "rpm", Workflow: ".github/workflows/build.yml", Environment: "publish"},
 		{Key: "module", Workflow: ".github/workflows/build.yml"},
 		{Key: "release", Workflow: ".github/workflows/release.yml"},
+		// release.yml's next name. Without it, the release that renames the
+		// workflow cannot be signed: the signer that signs it is the one
+		// deployed before it.
+		{Key: "release", Workflow: ".github/workflows/function-release.yml"},
 	},
 }
 
