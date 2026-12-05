@@ -6,7 +6,7 @@
 // of the job:
 //
 //	rpm      build.yml, environment "publish"  (the publish job)
-//	module   build.yml, no environment         (the rpm build jobs)
+//	module   build.yml, no environment         (the sign job)
 //	release  release.yml, no environment       (signer releases)
 //
 // A job in any other environment (such as the github-pages deploy job) gets
