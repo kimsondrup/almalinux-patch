@@ -39,7 +39,7 @@ func TestKeyForClaims(t *testing.T) {
 	}{
 		{name: "module in build job", base: build, key: "module"},
 		{name: "rpm in publish job", base: publish, key: "rpm"},
-		{name: "release in release workflow", base: release, key: "release"},
+		{name: "function-release in function release workflow", base: release, key: "function-release"},
 		{name: "renamed repository keeps working", base: renamed, key: "module"},
 		{name: "push", base: build, key: "module", claims: func(c *Claims) { c.EventName = "push" }},
 		{name: "manual run", base: build, key: "module", claims: func(c *Claims) { c.EventName = "workflow_dispatch" }},
@@ -100,7 +100,7 @@ func TestKeyFor(t *testing.T) {
 	}{
 		{job("build.yml", ""), "module"},
 		{job("build.yml", "publish"), "rpm"},
-		{job("function-release.yml", ""), "release"},
+		{job("function-release.yml", ""), "function-release"},
 		{job("function-release.yml", "publish"), ""},
 		{job("build.yml", "github-pages"), ""},
 		{job("ci.yml", ""), ""},
