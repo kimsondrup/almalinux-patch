@@ -1,5 +1,5 @@
 // Command kmod-sign signs the repository's packages, repodata, kernel
-// modules and signer releases with keys it never holds.
+// modules and function releases with keys it never holds.
 //
 //	kmod-sign openpgp [--armor] [-o FILE] [FILE|-]   detached OpenPGP signature (rpm key)
 //	kmod-sign module FILE.ko...                      sign kernel modules in place (module key)

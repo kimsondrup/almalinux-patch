@@ -59,9 +59,9 @@ Breaking one of these fails silently or opens a way to a signature.
   ([internal/policy](signing/internal/policy/policy.go)) gives keys by
   workflow file and environment, so renaming a workflow or moving a job to
   another environment changes who can sign. Any job of `build.yml` or
-  `release.yml` with `id-token: write` can get that workflow's key (Pages'
-  deploy job is refused only by its `github-pages` environment), so no other
-  job there gets the permission.
+  `function-release.yml` with `id-token: write` can get that workflow's key
+  (Pages' deploy job is refused only by its `github-pages` environment), so
+  no other job there gets the permission.
 - **No Scaleway credential in GitHub.** Whoever can deploy the function can
   make it sign anything. API keys go from Scaleway straight into function
   secrets: never printed, never written to a file. The Sentry DSN reaches the

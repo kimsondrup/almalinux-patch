@@ -23,13 +23,13 @@ the functions' secrets; they are never printed or written anywhere else.
 
 ## Making a release
 
-[release.yml](../.github/workflows/release.yml) runs on a push to `main` that
-changes one of the paths its `on:` section names, `signing/` among them, or
-by hand with a version.
+[function-release.yml](../.github/workflows/function-release.yml) runs on a
+push to `main` that changes one of the paths its `on:` section names,
+`signing/` among them, or by hand with a version.
 
 ```mermaid
 sequenceDiagram
-  participant wf as release.yml (main)
+  participant wf as function-release.yml (main)
   participant signer
   participant gh as GitHub releases
   participant rd as redeployer
@@ -41,7 +41,7 @@ sequenceDiagram
     wf->>signer: release key: manifest digest
     signer-->>wf: signature
     wf->>wf: verify with keys/release-signing-key.pem
-    wf->>gh: signer-vX.Y.Z: zip, manifest.json, manifest.json.sig
+    wf->>gh: function-vX.Y.Z: zip, manifest.json, manifest.json.sig
   end
   Note over rd: at the next update run
   rd->>gh: list releases, download the newest
@@ -59,9 +59,9 @@ sequenceDiagram
   reproducible: the same source always gives the same bytes, so an
   unchanged zip is not released again, and an update to a module only the
   tools use (such as `golang.org/x/crypto` or go-crypto) leaves it as it was.
-- **The version** is the last `signer-v` tag with the patch number raised,
+- **The version** is the last `function-v` tag with the patch number raised,
   or `1.0.0` for the first release. Run
-  `gh workflow run release.yml -f version=X.Y.Z` for anything else.
+  `gh workflow run function-release.yml -f version=X.Y.Z` for anything else.
 - **The manifest** (`manifest.json`) names the version, the commit, the
   Scaleway runtime and the zip's name, size and SHA-256. Only the manifest is
   signed; the zip is bound to it by the hash.
@@ -82,7 +82,7 @@ An update:
 
 ```mermaid
 flowchart TD
-  start["update"] --> list["List signer-v releases,<br/>newest first"]
+  start["update"] --> list["List function-v releases,<br/>newest first"]
   list --> newer{"newer than what some<br/>function runs?"}
   newer -- no --> done["up to date"]
   newer -- yes --> check{"manifest signed by the release key,<br/>version = tag, zip hash matches?"}

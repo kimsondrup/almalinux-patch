@@ -24,7 +24,7 @@ func job(workflow, env string) Claims {
 // TestKeyForClaims changes one claim of a job at a time. Whether a job may
 // use the key a request names is the signer's check (signer: TestFailFast).
 func TestKeyForClaims(t *testing.T) {
-	build, publish, release, pages := job("build.yml", ""), job("build.yml", "publish"), job("release.yml", ""), job("build.yml", "github-pages")
+	build, publish, release, pages := job("build.yml", ""), job("build.yml", "publish"), job("function-release.yml", ""), job("build.yml", "github-pages")
 	renamed := build
 	renamed.Repository = "kimsondrup/renamed"
 	renamed.WorkflowRef = "kimsondrup/renamed/.github/workflows/build.yml@refs/heads/main"
@@ -100,8 +100,6 @@ func TestKeyFor(t *testing.T) {
 	}{
 		{job("build.yml", ""), "module"},
 		{job("build.yml", "publish"), "rpm"},
-		{job("release.yml", ""), "release"},
-		{job("release.yml", "publish"), ""},
 		{job("function-release.yml", ""), "release"},
 		{job("function-release.yml", "publish"), ""},
 		{job("build.yml", "github-pages"), ""},

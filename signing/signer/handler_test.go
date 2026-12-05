@@ -49,7 +49,7 @@ func claimsFor(workflow, env string) policy.Claims {
 var tokens = map[string]policy.Claims{
 	"build":   claimsFor("build.yml", ""),
 	"publish": claimsFor("build.yml", "publish"),
-	"release": claimsFor("release.yml", ""),
+	"release": claimsFor("function-release.yml", ""),
 	"pages":   claimsFor("build.yml", "github-pages"),
 	"fork": func() policy.Claims {
 		c := claimsFor("build.yml", "")

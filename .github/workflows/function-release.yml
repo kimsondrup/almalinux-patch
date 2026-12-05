@@ -1,20 +1,21 @@
-name: signer release
+name: function release
 
 # Releases the signing functions (signing/). When their code on main
 # changes, build the function zip (reproducible), sign its manifest with the
 # release key through the signer (that key never leaves Scaleway either) and
-# publish both as the GitHub release signer-vX.Y.Z. The redeployer function
-# deploys it at its next update run, after checking the signature
+# publish both as the GitHub release function-vX.Y.Z. The redeployer
+# function deploys it at its next update run, after checking the signature
 # (signing/redeployer: Crons). A zip identical to the last release's is not
 # released again.
 #
 # The version is the last one with the patch number raised; run it by hand
-# with a version for anything else: gh workflow run release.yml -f version=1.2.0
+# with a version for anything else:
+# gh workflow run function-release.yml -f version=1.2.0
 
 on:
   push:
     branches: [main]
-    paths: [signing/**, keys/release-signing-key.pem, config.env, .github/workflows/release.yml]
+    paths: [signing/**, keys/release-signing-key.pem, config.env, .github/workflows/function-release.yml]
   workflow_dispatch:
     inputs:
       version:
@@ -25,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: signer-release
+  group: function-release
   cancel-in-progress: false
 
 jobs:
@@ -51,7 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          last=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/signer-v" --jq '.[].ref | ltrimstr("refs/tags/signer-v")' |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/function-v" --jq '.[].ref | ltrimstr("refs/tags/function-v")' |
             grep -E '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -1 || true)
           VERSION=$INPUT_VERSION
           if [ -z "$VERSION" ]; then
@@ -60,7 +61,7 @@ jobs:
           go run ./cmd/signing-admin bundle --version "$VERSION" --commit "$GITHUB_SHA" --out ../release
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if [ -n "$last" ] && [ -z "$INPUT_VERSION" ]; then
-            old=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/signer-v$last/manifest.json" | jq -r .zip.sha256)
+            old=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/function-v$last/manifest.json" | jq -r .zip.sha256)
             if [ "$old" = "$(jq -r .zip.sha256 ../release/manifest.json)" ]; then
               echo "The functions are unchanged since $last: no release" | tee -a "$GITHUB_STEP_SUMMARY"
               echo "unchanged=true" >> "$GITHUB_OUTPUT"
@@ -92,5 +93,5 @@ jobs:
             cat release/manifest.json
             echo '```'
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "signer-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+          gh release create "function-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
             --title "Signing functions $VERSION" --notes-file "$RUNNER_TEMP/notes.md" release/*

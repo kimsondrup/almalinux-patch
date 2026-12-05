@@ -12,7 +12,7 @@ Nothing is set up in Sentry by hand, and no Sentry credential is in GitHub.
 ```mermaid
 flowchart LR
   subgraph github["GitHub Actions"]
-    runs["finished runs of build, checks,<br/>signer release (telemetry.yml)"]
+    runs["finished runs of build, checks,<br/>function release (telemetry.yml)"]
     jobs["other jobs of this owner"]
   end
   subgraph scaleway["Scaleway"]

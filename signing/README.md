@@ -14,11 +14,11 @@ the command-line tools. How it works and why is in the documentation:
 
 | Entry point | Runs | Built by |
 |---|---|---|
-| [signer/](signer/) | Scaleway function `signer`, handler `signer/Handle` | release.yml, as part of the function zip |
+| [signer/](signer/) | Scaleway function `signer`, handler `signer/Handle` | function-release.yml, as part of the function zip |
 | [otlpproxy/](otlpproxy/) | Scaleway function `telemetry`, handler `otlpproxy/Handle` | the same zip |
 | [redeployer/](redeployer/) | Scaleway function `redeployer`, handler `redeployer/Handle` | the same zip |
-| [cmd/kmod-sign](cmd/kmod-sign/) | GitHub Actions jobs: signs modules, packages, repodata, release manifests | build.yml's tools job, release.yml, checks.yml |
-| [cmd/signing-admin](cmd/signing-admin/) | The maintainer's machine: `setup`, `export-keys`, `deploy`, `telemetry`; and `bundle` in release.yml | `go run` |
+| [cmd/kmod-sign](cmd/kmod-sign/) | GitHub Actions jobs: signs modules, packages, repodata, release manifests | build.yml's tools job, function-release.yml, checks.yml |
+| [cmd/signing-admin](cmd/signing-admin/) | The maintainer's machine: `setup`, `export-keys`, `deploy`, `telemetry`; and `bundle` in function-release.yml | `go run` |
 
 The main dependencies between the module's packages:
 
