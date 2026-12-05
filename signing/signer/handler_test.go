@@ -246,23 +246,17 @@ func TestBackendFailure(t *testing.T) {
 
 // TestKeyIDs checks that the signer reads a Key Manager ID for every key
 // setup writes one for (pubkeys.Names), from the variable it writes it to,
-// and that the names are those deployed functions already have. Setup
-// still writes the function-release key's ID under the key's former name,
-// release, and the signer takes KEY_ID_FUNCTION_RELEASE before it.
+// and that the names are those deployed functions have once setup has run.
 func TestKeyIDs(t *testing.T) {
+	want := map[string]string{}
 	for _, k := range pubkeys.Names {
 		t.Setenv(KeyIDVar(k), "id-"+k)
+		want[k] = "id-" + k
 	}
-	want := map[string]string{"rpm": "id-rpm", "module": "id-module", "function-release": "id-release"}
 	if got := keyIDs(policy.Default); !maps.Equal(got, want) {
 		t.Errorf("keyIDs = %v, want %v", got, want)
 	}
-	t.Setenv("KEY_ID_FUNCTION_RELEASE", "id-function-release")
-	want["function-release"] = "id-function-release"
-	if got := keyIDs(policy.Default); !maps.Equal(got, want) {
-		t.Errorf("with KEY_ID_FUNCTION_RELEASE set, keyIDs = %v, want %v", got, want)
-	}
-	if got := KeyIDVar("rpm") + " " + KeyIDVar("module") + " " + KeyIDVar("release") + " " + KeyIDVar("function-release"); got != "KEY_ID_RPM KEY_ID_MODULE KEY_ID_RELEASE KEY_ID_FUNCTION_RELEASE" {
+	if got := KeyIDVar("rpm") + " " + KeyIDVar("module") + " " + KeyIDVar("function-release"); got != "KEY_ID_RPM KEY_ID_MODULE KEY_ID_FUNCTION_RELEASE" {
 		t.Errorf("variables %s", got)
 	}
 }

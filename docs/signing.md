@@ -19,7 +19,7 @@ workflow's `GITHUB_TOKEN`, a fork or a pull request's own run is not enough.
 |---|---|---|---|
 | `kmod-cachefiles-module` | `cachefiles.ko`, for Secure Boot | `kmod-cachefiles-mok.der`, an X.509 certificate named "kmod-cachefiles module signing key (kimsondrup)", organization "https://github.com/kimsondrup/almalinux-patch" | the site, for `mokutil --import` |
 | `kmod-cachefiles-rpm` | packages and repodata | `RPM-GPG-KEY-kmod-cachefiles`, an OpenPGP v4 key named "kmod-cachefiles RPM signing key (kimsondrup)" | the site, `gpgkey=` in the `.repo` file |
-| `kmod-cachefiles-release` | manifests of function releases | `release-signing-key.pem` | the redeployer's configuration |
+| `kmod-cachefiles-function-release` | manifests of function releases | `function-release-signing-key.pem` | the redeployer's configuration |
 
 `keys/` is written by `signing-admin export-keys` and committed;
 [internal/pubkeys](../signing/internal/pubkeys/pubkeys.go) names its files.
@@ -57,7 +57,7 @@ and then:
 |---|---|---|---|
 | `module` | `build.yml` | none | sign: it builds nothing, and signs only the modules that two token-less module jobs built byte for byte the same |
 | `rpm` | `build.yml` | `publish` | publish |
-| `release` | `function-release.yml` | none | release |
+| `function-release` | `function-release.yml` | none | release |
 
 A job in any other environment, such as `github-pages` for the deploy job,
 gets nothing. The `publish` environment only accepts deployments from
@@ -130,7 +130,7 @@ The signatures it makes:
 |---|---|---|---|
 | `kmod-sign module FILE.ko` | PKCS#7 SignedData appended to the module, as the kernel's `sign-file` makes it | smallstep/pkcs7 | rpmbuild, through `%{kmod_sign_cmd}` in the spec |
 | `kmod-sign openpgp` and as `gpg` | detached OpenPGP v4 signature | ProtonMail/go-crypto | `rpmsign` (as `__gpg`), `repomd.xml.asc` |
-| `kmod-sign blob --key release` | raw RSA signature | Go standard library | function-release.yml, `manifest.json.sig` |
+| `kmod-sign blob --key function-release` | raw RSA signature | Go standard library | function-release.yml, `manifest.json.sig` |
 
 Every command, these and the others, is in the usage at the top of
 [main.go](../signing/cmd/kmod-sign/main.go), with its arguments.

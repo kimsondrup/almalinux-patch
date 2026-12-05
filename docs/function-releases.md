@@ -38,9 +38,9 @@ sequenceDiagram
   alt same zip as the last release
     wf->>wf: stop, no release
   else changed
-    wf->>signer: release key: manifest digest
+    wf->>signer: function-release key: manifest digest
     signer-->>wf: signature
-    wf->>wf: verify with keys/release-signing-key.pem
+    wf->>wf: verify with keys/function-release-signing-key.pem
     wf->>gh: function-vX.Y.Z: zip, manifest.json, manifest.json.sig
   end
   Note over rd: at the next update run
@@ -85,7 +85,7 @@ flowchart TD
   start["update"] --> list["List function-v releases,<br/>newest first"]
   list --> newer{"newer than what some<br/>function runs?"}
   newer -- no --> done["up to date"]
-  newer -- yes --> check{"manifest signed by the release key,<br/>version = tag, zip hash matches?"}
+  newer -- yes --> check{"manifest signed by the function release key,<br/>version = tag, zip hash matches?"}
   check -- no --> skip["report it, try the next older"] --> newer
   check -- yes --> targets["for signer, then telemetry:<br/>deploy if older, wait for the build"]
   targets --> built{"build ready?"}

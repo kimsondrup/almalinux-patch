@@ -26,12 +26,12 @@ func TestSignVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := testkeys.Signer("release")
+	s := testkeys.Signer("function-release")
 	sig, err := Sign(data, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub := &testkeys.Key("release").PublicKey
+	pub := &testkeys.Key("function-release").PublicKey
 	m, err := Verify(pub, data, sig)
 	if err != nil {
 		t.Fatal(err)

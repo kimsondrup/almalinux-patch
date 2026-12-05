@@ -60,7 +60,7 @@ func (g fakeGitHub) Asset(_ context.Context, version, name string, max int64) ([
 	return nil, fmt.Errorf("404 %s/%s", version, name)
 }
 
-// publish adds a release signed with the test release key; mod may change
+// publish adds a release signed with the test function release key; mod may change
 // the manifest before it is signed.
 func (g fakeGitHub) publish(t *testing.T, version string, mod func(*release.Manifest)) {
 	t.Helper()
@@ -77,7 +77,7 @@ func (g fakeGitHub) publish(t *testing.T, version string, mod func(*release.Mani
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := release.Sign(data, testkeys.Signer("release"))
+	sig, err := release.Sign(data, testkeys.Signer("function-release"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func setup(t *testing.T, version, selfVersion string) (*Updater, fakeGitHub, *fa
 		failBuild: map[string]bool{},
 	}
 	u := &Updater{
-		Functions: sc, Releases: gh, ReleaseKey: &testkeys.Key("release").PublicKey,
+		Functions: sc, Releases: gh, ReleaseKey: &testkeys.Key("function-release").PublicKey,
 		TargetIDs: []string{"signer", "telemetry"}, SelfID: "self",
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

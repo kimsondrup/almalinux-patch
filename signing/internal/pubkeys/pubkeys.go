@@ -1,9 +1,9 @@
 // Package pubkeys reads and writes the public half of the signing
 // keys, kept in keys/ at the top of the repository:
 //
-//	RPM-GPG-KEY-kmod-cachefiles  OpenPGP key that signs packages and repodata
-//	kmod-cachefiles-mok.der      certificate of the module signing key, for mokutil
-//	release-signing-key.pem      key that signs releases of the signing functions
+//	RPM-GPG-KEY-kmod-cachefiles       OpenPGP key that signs packages and repodata
+//	kmod-cachefiles-mok.der           certificate of the module signing key, for mokutil
+//	function-release-signing-key.pem  key that signs function releases
 //
 // They are made once from the Key Manager keys (signing-admin export-keys)
 // and committed. The signing tool checks every signature it gets against
@@ -30,19 +30,19 @@ import (
 
 // Key names, as the signing policy uses them.
 const (
-	RPM     = "rpm"
-	Module  = "module"
-	Release = "release"
+	RPM             = "rpm"
+	Module          = "module"
+	FunctionRelease = "function-release"
 )
 
 // Names lists the keys.
-var Names = []string{RPM, Module, Release}
+var Names = []string{RPM, Module, FunctionRelease}
 
 // Files maps each key to its file in the keys directory.
 var Files = map[string]string{
-	RPM:     "RPM-GPG-KEY-kmod-cachefiles",
-	Module:  "kmod-cachefiles-mok.der",
-	Release: "release-signing-key.pem",
+	RPM:             "RPM-GPG-KEY-kmod-cachefiles",
+	Module:          "kmod-cachefiles-mok.der",
+	FunctionRelease: "function-release-signing-key.pem",
 }
 
 // Dir is a directory with the public key files.
@@ -100,7 +100,7 @@ func parse(key string, data []byte) (*rsa.PublicKey, error) {
 			return nil, fmt.Errorf("%s: not an RSA key", Files[key])
 		}
 		return pub, nil
-	case Release:
+	case FunctionRelease:
 		return kms.ParsePublicKey(data)
 	}
 	return nil, fmt.Errorf("unknown key %q", key)
@@ -116,7 +116,7 @@ func Make(key string, signer crypto.Signer, created time.Time) ([]byte, error) {
 		return pgp.NewPublicKey(signer, created, pgp.Name, pgp.Comment)
 	case Module:
 		return modsign.NewCertificate(signer, created, modsign.Subject)
-	case Release:
+	case FunctionRelease:
 		der, err := x509.MarshalPKIXPublicKey(signer.Public())
 		if err != nil {
 			return nil, err

@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	function "github.com/scaleway/scaleway-sdk-go/api/function/v1beta1"
 	iam "github.com/scaleway/scaleway-sdk-go/api/iam/v1alpha1"
+	key_manager "github.com/scaleway/scaleway-sdk-go/api/key_manager/v1alpha1"
 	"github.com/scaleway/scaleway-sdk-go/scw"
 
 	"github.com/kimsondrup/almalinux-patch/signing/internal/deploy"
@@ -21,13 +25,18 @@ import (
 const org = "22222222-2222-2222-2222-222222222222"
 
 // fakeScaleway answers the IAM and Functions API calls setup makes about
-// function "fn". The function is in a build for its first lookups, and,
-// as Scaleway does, the fake refuses changes to it until the build ends.
+// function "fn", and the Key Manager calls about the keys it lists. The
+// function is in a build for its first lookups, and, as Scaleway does, the
+// fake refuses changes to it until the build ends.
 type fakeScaleway struct {
-	building  int      // lookups of the function before its build ends
-	refused   []string // changes refused during the build
-	listedOrg string   // organization_id of the API key listing
-	crons     []string // names of the crons made
+	building  int               // lookups of the function before its build ends
+	refused   []string          // changes refused during the build
+	listedOrg string            // organization_id of the API key listing
+	crons     []string          // names of the crons made
+	env       map[string]string // the variables the last change of the function set
+	keys      []map[string]any  // the Key Manager keys listed
+	renamed   []string          // "<id> <new name>" of each key renamed
+	created   []string          // names of the keys created
 }
 
 // setup returns a Setup that talks to the fake.
@@ -52,7 +61,18 @@ func (f *fakeScaleway) serve(w http.ResponseWriter, r *http.Request) {
 	const fn = "/functions/v1beta1/regions/fr-par/functions/fn"
 	const crons = "/functions/v1beta1/regions/fr-par/crons"
 	w.Header().Set("Content-Type", "application/json")
+	const keys = "/key-manager/v1alpha1/regions/fr-par/keys"
 	call := r.Method + " " + r.URL.Path
+	if id, ok := strings.CutPrefix(call, "PATCH "+keys+"/"); ok {
+		var k struct{ Name string }
+		if err := json.NewDecoder(r.Body).Decode(&k); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.renamed = append(f.renamed, id+" "+k.Name)
+		json.NewEncoder(w).Encode(map[string]any{"id": id, "name": k.Name})
+		return
+	}
 	if f.building > 0 && (call == "PATCH "+fn || call == "POST "+crons) {
 		f.refused = append(f.refused, call)
 		w.WriteHeader(http.StatusConflict)
@@ -79,7 +99,27 @@ func (f *fakeScaleway) serve(w http.ResponseWriter, r *http.Request) {
 	case "POST /iam/v1alpha1/api-keys":
 		io.WriteString(w, `{"access_key":"SCWNEWXXXXXXXXXXXXXX","secret_key":"33333333-3333-3333-3333-333333333333"}`)
 	case "PATCH " + fn:
+		var u struct {
+			EnvironmentVariables map[string]string `json:"environment_variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if u.EnvironmentVariables != nil {
+			f.env = u.EnvironmentVariables
+		}
 		io.WriteString(w, `{"id":"fn"}`)
+	case "GET " + keys:
+		json.NewEncoder(w).Encode(map[string]any{"keys": f.keys, "total_count": len(f.keys)})
+	case "POST " + keys:
+		var k struct{ Name string }
+		if err := json.NewDecoder(r.Body).Decode(&k); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.created = append(f.created, k.Name)
+		io.WriteString(w, `{"id":"new"}`)
 	case "GET " + crons:
 		io.WriteString(w, `{"crons":[],"total_count":0}`)
 	case "POST " + crons:
@@ -156,6 +196,61 @@ func TestDeployed(t *testing.T) {
 	} {
 		if got := deployed(c.fn); got != c.want {
 			t.Errorf("%s: deployed = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestKeysRenamesAKeyUnderItsFormerName checks that keys renames the Key
+// Manager key it finds under a key's former name and uses it, rather than
+// create a new key pair under the new name.
+func TestKeysRenamesAKeyUnderItsFormerName(t *testing.T) {
+	key := func(id, name string) map[string]any {
+		return map[string]any{"id": id, "name": name, "state": "enabled", "protected": true,
+			"usage": map[string]any{"asymmetric_signing": "rsa_pkcs1_4096_sha256"}}
+	}
+	f := &fakeScaleway{keys: []map[string]any{
+		key("k-rpm", "kmod-cachefiles-rpm"), key("k-module", "kmod-cachefiles-module"), key("k-release", "kmod-cachefiles-release"),
+	}}
+	st := &State{ProjectID: "project", Keys: map[string]*key_manager.Key{}}
+	if err := f.setup(t).keys(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"k-release kmod-cachefiles-function-release"}; !slices.Equal(f.renamed, want) {
+		t.Errorf("renamed %q, want %q", f.renamed, want)
+	}
+	if len(f.created) > 0 {
+		t.Errorf("created keys %q", f.created)
+	}
+	if k := st.Keys["function-release"]; k == nil || k.ID != "k-release" {
+		t.Errorf("function-release key %+v, want k-release", k)
+	}
+}
+
+// TestSetEnvRemovesRetiredVariables checks that setEnv removes the
+// variables setup wrote under the function-release key's former name,
+// keeping the others, also when nothing else changes.
+func TestSetEnvRemovesRetiredVariables(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		had, set map[string]string
+		want     map[string]string
+	}{
+		{"signer",
+			map[string]string{"CODE_VERSION": "1.0.5", "KEY_ID_RPM": "k-rpm", "KEY_ID_RELEASE": "k-release"},
+			map[string]string{"KEY_ID_RPM": "k-rpm", "KEY_ID_FUNCTION_RELEASE": "k-release"},
+			map[string]string{"CODE_VERSION": "1.0.5", "KEY_ID_RPM": "k-rpm", "KEY_ID_FUNCTION_RELEASE": "k-release"}},
+		{"redeployer, nothing else changes",
+			map[string]string{"CODE_VERSION": "1.0.5", "FUNCTION_RELEASE_PUBLIC_KEY": "pem", "RELEASE_PUBLIC_KEY": "pem"},
+			map[string]string{"FUNCTION_RELEASE_PUBLIC_KEY": "pem"},
+			map[string]string{"CODE_VERSION": "1.0.5", "FUNCTION_RELEASE_PUBLIC_KEY": "pem"}},
+	} {
+		f := &fakeScaleway{}
+		had := &function.Function{ID: "fn", Name: SignerName, EnvironmentVariables: c.had}
+		if _, err := f.setup(t).setEnv(context.Background(), had, c.set); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(f.env, c.want) {
+			t.Errorf("%s: set %v, want %v", c.name, f.env, c.want)
 		}
 	}
 }
