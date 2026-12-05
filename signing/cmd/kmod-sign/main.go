@@ -4,7 +4,7 @@
 //	kmod-sign openpgp [--armor] [-o FILE] [FILE|-]   detached OpenPGP signature (rpm key)
 //	kmod-sign module FILE.ko...                      sign kernel modules in place (module key)
 //	kmod-sign apply SIGNED.ko FILE.ko                put SIGNED in FILE's place if it is FILE, signed
-//	kmod-sign blob --key KEY [-o FILE] FILE          raw RSA signature (release manifests)
+//	kmod-sign blob --key KEY [-o FILE] FILE          raw RSA signature (function release manifests)
 //	kmod-sign verify-blob --key KEY SIG FILE
 //	kmod-sign key-id                                 long ID of the rpm key, for rpmsign
 //	kmod-sign init-local KEYS PRIVATE                throwaway keys for tests, act and pull requests
@@ -19,8 +19,8 @@
 //	KMOD_SIGNER_URL       signer function URL; signs with the job's GitHub
 //	                      Actions OIDC token (needs id-token: write)
 //	KMOD_SIGN_LOCAL_KEYS  directory with rpm.pem, module.pem and
-//	                      release.pem private keys, made by init-local; for
-//	                      tests and local runs only
+//	                      function-release.pem private keys, made by
+//	                      init-local; for tests and local runs only
 package main
 
 import (
@@ -289,11 +289,11 @@ func verifyBlob(key, sigFile, file string) error {
 	if err != nil {
 		return err
 	}
-	if key == pubkeys.Release {
+	if key == pubkeys.FunctionRelease {
 		_, err = release.Verify(pub, data, sig)
 		return err
 	}
-	return errors.New("verify-blob: only release manifests are signed as blobs")
+	return errors.New("verify-blob: only function release manifests are signed as blobs")
 }
 
 // gpgMode handles the command line rpmsign gives gpg (%__gpg_sign_cmd):

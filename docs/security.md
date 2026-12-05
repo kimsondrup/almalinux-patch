@@ -30,7 +30,7 @@ flowchart LR
   internet -. "401" .-> signer
   fork -. "403 or no token" .-> signer
   other -. "403" .-> signer
-  main -- "module, release key" --> signer
+  main -- "module, function-release key" --> signer
   env -- "rpm key" --> signer
   signer --> km
   rd -- "deploys" --> signer
@@ -50,8 +50,8 @@ Only these can make the signer sign:
 2. **The Scaleway account.** Whoever can deploy the signer can make it sign
    anything. That is why no deploy credential is in GitHub: the redeployer
    holds the only one, on Scaleway, and it only deploys releases signed with
-   the release key, which in turn only `function-release.yml` on `main` can
-   use.
+   the function release key, which in turn only `function-release.yml` on
+   `main` can use.
 
 ## Who can do what
 
@@ -68,7 +68,7 @@ Only these can make the signer sign:
 | Code running inside a job that signs: an action, the runner, a package or script it runs | Yes, with that job's key | The signer sees only a digest, so it cannot tell what it signs. For modules, the jobs that build get no token, and the sign job runs only GitHub's runner, the artifact actions and kmod-sign, and signs a module only if two builds of it are the same. The publish job, which signs packages and repodata, still runs AlmaLinux and EPEL packages, `createrepo_c` and `rpmsign` while it can get a token. |
 | The GitHub Pages deploy job | No | Its environment, `github-pages`, is in no rule. |
 | A leaked `GITHUB_TOKEN` | No signature | It cannot mint OIDC tokens, nor open a pull request: no job gets `pull-requests: write`. The publish and release jobs' token could upload release assets, but not sign them: publish.sh and dnf check package and repodata signatures, the redeployer the manifest signature. |
-| Someone who can merge to `main`, or has their GitHub login or a token of theirs with write access | Yes, `module` and `rpm` and `release` | This is the design: merged code is trusted, and its diff is the gate. With no required approvals, anyone with write access can merge, whatever the checks are made to say. |
+| Someone who can merge to `main`, or has their GitHub login or a token of theirs with write access | Yes, `module` and `rpm` and `function-release` | This is the design: merged code is trusted, and its diff is the gate. With no required approvals, anyone with write access can merge, whatever the checks are made to say. |
 | A malicious dependency or action update | Yes, once merged | Renovate proposes a release only once it is 3 days old, once a week in one pull request; a tag moved to another commit has no date to wait for, so it comes at once, alone. Updates that reach the functions, kmod-sign or a workflow that gets OIDC tokens wait for a human to merge them. Only the updates that the `automerge` rule in [renovate.json5](../.github/renovate.json5) names merge by themselves: they run only in the checks workflow, which gets no OIDC token and no secret. Actions are pinned by commit, `govulncheck` runs daily. |
 | Renovate's GitHub app | Yes, if it merged a pull request it should not | It has write access, and the ruleset requires no approval, so it is trusted like someone who can merge. Its configuration only lets it merge the updates above. |
 | The Scaleway account, or the maintainer's `scw` credentials | Yes, anything | They can deploy any code to the signer. They stay on Scaleway and the maintainer's machine. |

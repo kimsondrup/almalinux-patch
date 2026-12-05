@@ -6,7 +6,8 @@
 //	project            almalinux-patch-signing
 //	Key Manager keys   kmod-cachefiles-<name> for each of pubkeys.Names:
 //	                   RSA 4096, PKCS#1 v1.5 with SHA-256, software,
-//	                   protected
+//	                   protected; one found under its former name
+//	                   (formerKeyNames) is renamed
 //	IAM applications   almalinux-patch-signer      KeyManagerKeySign
 //	and policies       almalinux-patch-redeployer  FunctionsFullAccess
 //	                   (both limited to the project)
@@ -67,7 +68,8 @@ type Setup struct {
 	Region         scw.Region
 	DryRun         bool
 	RotateAPIKeys  bool
-	// ReleaseKey is the release public key (keys/release-signing-key.pem),
+	// ReleaseKey is the function release public key
+	// (keys/function-release-signing-key.pem),
 	// or nil before the keys are exported.
 	ReleaseKey *rsa.PublicKey
 	// Runtime of newly created functions, e.g. go126.
@@ -219,9 +221,9 @@ func (s *Setup) Run(ctx context.Context) (*State, error) {
 		if err != nil {
 			return nil, err
 		}
-		redeployerEnv["RELEASE_PUBLIC_KEY"] = base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+		redeployerEnv[redeployer.ReleaseKeyVar] = base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 	} else {
-		s.say("keys/%s is missing: run export-keys, commit the keys, then run setup again", pubkeys.Files[pubkeys.Release])
+		s.say("keys/%s is missing: run export-keys, commit the keys, then run setup again", pubkeys.Files[pubkeys.FunctionRelease])
 	}
 	if st.Redeployer, err = s.setEnv(ctx, st.Redeployer, redeployerEnv); err != nil {
 		return nil, err
@@ -295,6 +297,12 @@ func (s *Setup) deployer() *deploy.Functions {
 	return d
 }
 
+// formerKeyNames maps a key to the name its Key Manager key was created
+// under, where that differs. keys renames such a Key Manager key rather
+// than create one under the new name, which would be a new key pair that
+// no signature made so far verifies with.
+var formerKeyNames = map[string]string{pubkeys.FunctionRelease: "release"}
+
 func (s *Setup) keys(ctx context.Context, st *State) error {
 	opt := scw.WithContext(ctx)
 	alg := key_manager.KeyAlgorithmAsymmetricSigningRsaPkcs1_4096Sha256
@@ -302,11 +310,25 @@ func (s *Setup) keys(ctx context.Context, st *State) error {
 	if err != nil {
 		return err
 	}
+	find := func(name string) int {
+		return slices.IndexFunc(list.Keys, func(k *key_manager.Key) bool {
+			return k.Name == name && k.State != key_manager.KeyStateScheduledForDeletion
+		})
+	}
 	for _, name := range pubkeys.Names {
 		full := KeyPrefix + name
-		i := slices.IndexFunc(list.Keys, func(k *key_manager.Key) bool {
-			return k.Name == full && k.State != key_manager.KeyStateScheduledForDeletion
-		})
+		i := find(full)
+		if former, ok := formerKeyNames[name]; ok && i < 0 {
+			if i = find(KeyPrefix + former); i >= 0 {
+				k := list.Keys[i]
+				if err := s.do(fmt.Sprintf("rename key %s (%s) to %s", k.Name, k.ID, full), func() error {
+					_, err := s.km.UpdateKey(&key_manager.UpdateKeyRequest{Region: kms.Region, KeyID: k.ID, Name: scw.StringPtr(full)}, opt)
+					return err
+				}); err != nil {
+					return err
+				}
+			}
+		}
 		if i >= 0 {
 			k := list.Keys[i]
 			if k.Usage == nil || k.Usage.AsymmetricSigning == nil || *k.Usage.AsymmetricSigning != alg {
@@ -480,14 +502,25 @@ func (s *Setup) function(ctx context.Context, nsID, name string, privacy functio
 	return s.setEnv(ctx, fn, env)
 }
 
-// setEnv sets the variables in env on fn, keeping the others (such as
-// CODE_VERSION).
+// retiredVars are variables setup wrote under names the functions no
+// longer read.
+var retiredVars = []string{"KEY_ID_RELEASE", "RELEASE_PUBLIC_KEY"}
+
+// setEnv sets the variables in env on fn and removes retiredVars, keeping
+// the others (such as CODE_VERSION).
 func (s *Setup) setEnv(ctx context.Context, fn *function.Function, env map[string]string) (*function.Function, error) {
 	merged := maps.Clone(fn.EnvironmentVariables)
 	if merged == nil {
 		merged = map[string]string{}
 	}
 	maps.Copy(merged, env)
+	var removed []string
+	for _, k := range retiredVars {
+		if _, ok := merged[k]; ok {
+			delete(merged, k)
+			removed = append(removed, k)
+		}
+	}
 	if maps.Equal(merged, fn.EnvironmentVariables) {
 		return fn, nil
 	}
@@ -498,7 +531,11 @@ func (s *Setup) setEnv(ctx context.Context, fn *function.Function, env map[strin
 		}
 	}
 	slices.Sort(changed)
-	err := s.do(fmt.Sprintf("set %v on function %s", changed, fn.Name), func() error {
+	what := fmt.Sprintf("set %v on function %s", changed, fn.Name)
+	if len(removed) > 0 {
+		what = fmt.Sprintf("set %v and remove %v on function %s", changed, removed, fn.Name)
+	}
+	err := s.do(what, func() error {
 		if _, err := s.settled(ctx, fn.ID); err != nil {
 			return err
 		}

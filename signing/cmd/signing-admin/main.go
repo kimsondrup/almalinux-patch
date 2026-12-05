@@ -147,7 +147,7 @@ func runSetup(ctx context.Context, src string, keys pubkeys.Dir, dryRun, rotate 
 		DryRun: dryRun, RotateAPIKeys: rotate, Runtime: runtime, Out: os.Stdout,
 		FirstCode: func(context.Context) ([]byte, string, error) { return localZip(src) },
 	}
-	if pub, err := keys.PublicKey(pubkeys.Release); err == nil {
+	if pub, err := keys.PublicKey(pubkeys.FunctionRelease); err == nil {
 		s.ReleaseKey = pub
 	}
 	st, err := s.Run(ctx)
@@ -265,7 +265,7 @@ func runDeploy(ctx context.Context, src string, keys pubkeys.Dir, local bool, ve
 	d := deploy.New(c, kms.Region)
 	d.Say = step
 	if version != "" {
-		pub, err := keys.PublicKey(pubkeys.Release)
+		pub, err := keys.PublicKey(pubkeys.FunctionRelease)
 		if err != nil {
 			return err
 		}

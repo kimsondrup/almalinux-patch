@@ -27,7 +27,7 @@ flowchart LR
 
   subgraph scaleway["Scaleway, fr-par"]
     signer["signer"]
-    kms[("Key Manager<br/>rpm, module, release keys")]
+    kms[("Key Manager<br/>rpm, module, function-release keys")]
     telemetry["telemetry"]
     redeployer["redeployer<br/>(private, cron)"]
   end
@@ -57,7 +57,7 @@ flowchart LR
 | Checks workflow | [checks.yml](../.github/workflows/checks.yml) | Tests and lint on every pull request; the ruleset requires them. | [Testing](testing.md) |
 | GitHub releases | `cachefiles-kmod-*`, `function-v*` | The permanent store: one release per kernel build, one per version of the functions. | |
 | GitHub Pages | `https://kimsondrup.github.io/almalinux-patch/` | The dnf repository, regenerated from the releases on every run. | [Build pipeline](build-pipeline.md#the-site) |
-| Key Manager | Scaleway project `almalinux-patch-signing` | RSA keys that cannot be exported: `rpm`, `module`, `release`. | [Signing](signing.md) |
+| Key Manager | Scaleway project `almalinux-patch-signing` | RSA keys that cannot be exported: `rpm`, `module`, `function-release`. | [Signing](signing.md) |
 | signer | Scaleway function, public | Signs one SHA-256 digest with the one key a job may use, after checking the job's GitHub OIDC token. | [Signing](signing.md) |
 | kmod-sign | [signing/cmd/kmod-sign](../signing/cmd/kmod-sign/) | Runs in the jobs. Turns the signer's raw signatures into OpenPGP, PKCS#7 and release signatures. | [Signing](signing.md#kmod-sign) |
 | redeployer | Scaleway function, private | Deploys new signed releases of the functions, rebuilds them, and reports when Scaleway offers a newer Go runtime, each on a schedule of its own. | [Function releases](function-releases.md) |

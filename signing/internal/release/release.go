@@ -1,7 +1,7 @@
 // Package release describes a release of the signing functions: a zip of
-// their source and a manifest signed with the release key. The redeployer
-// deploys a release only if the manifest's signature, version and zip all
-// check out.
+// their source and a manifest signed with the function release key. The
+// redeployer deploys a release only if the manifest's signature, version
+// and zip all check out.
 package release
 
 import (
@@ -99,13 +99,13 @@ func Sign(data []byte, signer crypto.Signer) ([]byte, error) {
 	return signer.Sign(nil, digest[:], crypto.SHA256)
 }
 
-// Verify checks sig over data with the release key, then parses and
-// validates the manifest. Nothing in data is trusted before the signature
-// checks out.
+// Verify checks sig over data with the function release key, then parses
+// and validates the manifest. Nothing in data is trusted before the
+// signature checks out.
 func Verify(pub *rsa.PublicKey, data, sig []byte) (*Manifest, error) {
 	digest := sha256.Sum256(data)
 	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig); err != nil {
-		return nil, errors.New("manifest: the signature does not verify with the release key")
+		return nil, errors.New("manifest: the signature does not verify with the function release key")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()

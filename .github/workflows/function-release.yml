@@ -2,7 +2,7 @@ name: function release
 
 # Releases the signing functions (signing/). When their code on main
 # changes, build the function zip (reproducible), sign its manifest with the
-# release key through the signer (that key never leaves Scaleway either) and
+# function release key through the signer (that key never leaves Scaleway either) and
 # publish both as the GitHub release function-vX.Y.Z. The redeployer
 # function deploys it at its next update run, after checking the signature
 # (signing/redeployer: Crons). A zip identical to the last release's is not
@@ -15,7 +15,7 @@ name: function release
 on:
   push:
     branches: [main]
-    paths: [signing/**, keys/release-signing-key.pem, config.env, .github/workflows/function-release.yml]
+    paths: [signing/**, keys/function-release-signing-key.pem, config.env, .github/workflows/function-release.yml]
   workflow_dispatch:
     inputs:
       version:
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write # the release and its tag
-      id-token: write # the signer signs with the release key for this workflow only
+      id-token: write # the signer signs with the function release key for this workflow only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -75,9 +75,9 @@ jobs:
           [ -n "$SIGNER_URL" ] || { echo "SIGNER_URL is empty in config.env" >&2; exit 1; }
           go build -o "$RUNNER_TEMP/kmod-sign" ./cmd/kmod-sign
           export KMOD_SIGN_KEYS=$GITHUB_WORKSPACE/keys
-          KMOD_SIGNER_URL=$SIGNER_URL "$RUNNER_TEMP/kmod-sign" blob --key release -o ../release/manifest.json.sig ../release/manifest.json
+          KMOD_SIGNER_URL=$SIGNER_URL "$RUNNER_TEMP/kmod-sign" blob --key function-release -o ../release/manifest.json.sig ../release/manifest.json
           # what the redeployer will check, against the committed public key
-          "$RUNNER_TEMP/kmod-sign" verify-blob --key release ../release/manifest.json.sig ../release/manifest.json
+          "$RUNNER_TEMP/kmod-sign" verify-blob --key function-release ../release/manifest.json.sig ../release/manifest.json
       - name: Publish the release
         if: steps.bundle.outputs.unchanged != 'true'
         env:
@@ -87,7 +87,7 @@ jobs:
           {
             echo "The signing functions (signing/) at $GITHUB_SHA, for Scaleway's $(jq -r .runtime release/manifest.json) runtime."
             echo
-            echo "The redeployer deploys this release at its next update run, after checking manifest.json.sig with keys/release-signing-key.pem."
+            echo "The redeployer deploys this release at its next update run, after checking manifest.json.sig with keys/function-release-signing-key.pem."
             echo
             echo '```'
             cat release/manifest.json

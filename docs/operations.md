@@ -53,7 +53,7 @@ flowchart TD
 
    It prints the URLs of the signer and the telemetry function.
 3. **Export the public keys** into `keys/`, then run setup again: it gives
-   the redeployer the release key.
+   the redeployer the function release key.
 
    ```sh
    go -C signing run ./cmd/signing-admin export-keys
