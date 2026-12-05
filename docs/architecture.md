@@ -52,7 +52,7 @@ flowchart LR
 
 | Part | Where | What it does | Details |
 |---|---|---|---|
-| The patch and the packaging | [patches/](../patches/), [rpm/](../rpm/) | The kernel patch, the spec of the per-kernel module package, the meta package and its dnf plugin. | [Patch and packages](patch-and-packages.md) |
+| The patch and the packaging | [patches/](../patches/), [rpm/](../rpm/) | The kernel patch and its backports, the spec of the per-kernel module package, the meta package and its dnf plugin. | [Patch and packages](patch-and-packages.md) |
 | Build workflow | [build.yml](../.github/workflows/build.yml), [scripts/](../scripts/) | On its schedule (`on.schedule` in build.yml): finds new kernels, rebuilds AlmaLinux's module source, builds, signs, tests in a Secure Boot VM, publishes. | [Build pipeline](build-pipeline.md) |
 | Checks workflow | [checks.yml](../.github/workflows/checks.yml) | Tests and lint on every pull request; the ruleset requires them. | [Testing](testing.md) |
 | GitHub releases | `cachefiles-kmod-*`, `signer-v*` | The permanent store: one release per kernel build, one per version of the functions. | |
@@ -141,7 +141,8 @@ These decisions shape the rest; the other documents refer back to them.
 config.env           which AlmaLinux releases, kernels and architectures; service URLs
 docs/                this documentation
 keys/                public keys, written by signing-admin export-keys and committed
-patches/             the kernel patch(es), applied in name order
+patches/             the kernel patch(es), applied in name order;
+  el9_7/             their backport for AlmaLinux 9.7
 rpm/                 cachefiles-kmod.spec, kmod-cachefiles.spec, the dnf plugin
 scripts/             the build's steps, their shared helpers, local runs, GitHub settings
 signing/             Go module: functions, kmod-sign, signing-admin

@@ -18,6 +18,10 @@ not switch to them for reads and writes, so the kernel checks the calling
 task's SELinux context against the cache file. The patch,
 [cachefiles: Use the cache's credentials for reads and writes](https://lore.kernel.org/netfs/20261203120210.2-1-kim@sondrup.io/)
 ([patches/](../patches/)), switches to the cache's credentials around them.
+AlmaLinux 9.7's older cachefiles gets the same change as a backport,
+[patches/el9_7/](../patches/el9_7/): a release whose cachefiles the patches
+in `patches/` do not apply to has its own in `patches/<dist tag>/`
+([lib.sh: patch_dir](../scripts/lib.sh)).
 Access is still checked on the NFS inode itself, so the task gains nothing it
 could not already read.
 
@@ -41,7 +45,7 @@ flowchart TD
   alma --> build0["Build it unchanged<br/>against kernel-devel"]
   build0 --> same{"srcversion equals<br/>AlmaLinux's cachefiles.ko?"}
   same -- no --> fail2["fail: this is not<br/>AlmaLinux's source"]
-  same -- yes --> ours["Check patches/*.patch:<br/>only fs/cachefiles, no fuzz"]
+  same -- yes --> ours["Check the kernel's patches:<br/>only fs/cachefiles, no fuzz"]
   ours --> srpm["Build cachefiles-kmod.src.rpm<br/>from rpm/cachefiles-kmod.spec"]
 ```
 
@@ -60,7 +64,7 @@ fails. That is the signal to retire the repository (see
 | Thing | Format | Example |
 |---|---|---|
 | Kernel version | `<version>-<release>` as AlmaLinux names it | `5.14.0-741.29.1.el9_9` |
-| Build number (`PKGREL`) | commits that changed `patches/`, `rpm/cachefiles-kmod.spec` or the module certificate ([lib.sh: pkgrel](../scripts/lib.sh)) | `3` |
+| Build number (`PKGREL`), per kernel | commits that changed the kernel's patches (`patches/`, or its release's backport), `rpm/cachefiles-kmod.spec` or the module certificate ([lib.sh: pkgrel](../scripts/lib.sh)) | `3` |
 | RPM release | `<kernel release>.<build>` | `741.29.1.el9_9.3` |
 | Binary package | `kmod-cachefiles-<uname -r>` | `kmod-cachefiles-5.14.0-741.29.1.el9_9.x86_64` |
 | GitHub release and tag | the source RPM's name-version-release | `cachefiles-kmod-5.14.0-741.29.1.el9_9.3` |
@@ -69,6 +73,7 @@ fails. That is the signal to retire the repository (see
 
 A new version of the patch is a new commit to `patches/`, which raises the
 build number, so the newest kernels are built again and get a newer release.
+A change to a backport in `patches/<dist tag>/` raises only that release's.
 A new module certificate does the same: every module signature names it.
 
 The meta package's release changes only when the package would: when its

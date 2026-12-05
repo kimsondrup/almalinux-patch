@@ -7,7 +7,8 @@
 #     patches to it, in the order kernel.spec applies them
 #  3. prove that this is the source AlmaLinux built: compile it unchanged and
 #     compare its srcversion with the cachefiles.ko AlmaLinux ships
-#  4. check that patches/*.patch only change fs/cachefiles and apply cleanly
+#  4. check that the kernel's patches (lib.sh: patch_dir) only change
+#     fs/cachefiles and apply cleanly
 #  5. build the source RPM from rpm/cachefiles-kmod.spec
 #
 # Usage: make-srpm.sh <kernel version-release> <output dir>
@@ -24,7 +25,7 @@ source "$(dirname "$0")/lib.sh"
 kver=$1
 minor=$(alma_minor "$kver")
 outdir=$(realpath -m "$2")
-pkgrel=${PKGREL:-$(pkgrel)}
+pkgrel=${PKGREL:-$(pkgrel "$kver")}
 arch=$(uname -m)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -98,8 +99,10 @@ log "srcversion $got matches AlmaLinux's cachefiles.ko"
 
 # --- 4. our patches ---------------------------------------------------------
 shopt -s nullglob
-patches=("$TOP"/patches/*.patch)
-[[ ${#patches[@]} -gt 0 ]] || die "no patches in $TOP/patches"
+pdir=$(patch_dir "$kver")
+patches=("$TOP/$pdir"/*.patch)
+[[ ${#patches[@]} -gt 0 ]] || die "no patches in $pdir"
+log "Patches from $pdir"
 cp -a "$tree" "$work/check"
 patch_lines='' subjects=''
 i=0

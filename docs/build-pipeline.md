@@ -12,7 +12,7 @@ container (see [Testing](testing.md#running-it-locally)).
 | Schedule (`on.schedule` in build.yml) | Kernels in [config.env](../config.env) that have no release with every architecture yet | Key Manager, through the signer | New builds; the site only if something was built |
 | Push to `main` changing `patches/`, `rpm/`, `scripts/`, `keys/`, `config.env` or the workflow | The same | Key Manager | New builds, and always the site |
 | Manual (`gh workflow run build.yml -f kernels=... -f arches=...`) | The given kernels and architectures, or as scheduled | Key Manager | As for a push |
-| Every pull request, without a path filter | The newest kernel, x86_64, even if already released, and its VM test, which the ruleset requires for merging (the `vm` job) | Throwaway keys made in the run | Nothing |
+| Every pull request, without a path filter | The newest kernel of each AlmaLinux release, so each set of patches is built, x86_64, even if already released, and their VM tests, which the ruleset requires for merging (the `vm` job) | Throwaway keys made in the run | Nothing |
 
 Runs that publish share one concurrency group, so two never publish at
 once. A pull request's run is cancelled by a newer push to it.
@@ -44,7 +44,7 @@ flowchart LR
 
 | Job | Runs on | Does | Script |
 |---|---|---|---|
-| plan | `almalinux:9` | Lists the newest kernels per AlmaLinux release from the vault's source repositories, drops those already released for every architecture, and computes the build number. Outputs the matrices. | [plan.sh](../scripts/plan.sh) |
+| plan | `almalinux:9` | Lists the newest kernels per AlmaLinux release from the vault's source repositories, drops those already released for every architecture at their build number. Outputs the matrices. | [plan.sh](../scripts/plan.sh) |
 | tools | Ubuntu | Builds `kmod-sign` for x86_64 and aarch64, and compiles the [VM specs](testing.md#the-vm-specs). For pull requests and act, also makes throwaway keys. | |
 | srpm | `almalinux:9` | Reconstructs AlmaLinux's module source, proves it, adds the patch, builds the source RPM. | [make-srpm.sh](../scripts/make-srpm.sh) |
 | module | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module, unsigned, without an OIDC token; two jobs per kernel and architecture. | [build-rpm.sh](../scripts/build-rpm.sh) (`MODULE_OUT`) |
