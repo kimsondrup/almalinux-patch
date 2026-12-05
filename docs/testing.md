@@ -126,9 +126,9 @@ KVM, and the publish job holds back every kernel it tested without a pass. A
 kernel whose x86_64 package is already released is not booted again: it
 passed when it was released.
 
-Every pull request, Renovate's included, builds the newest kernel's module
-and boots it here, and the ruleset requires the result (`build.yml`'s `vm`
-job) for merging.
+Every pull request, Renovate's included, builds the module of the newest
+kernel of each AlmaLinux release and boots it here, and the ruleset requires
+the result (`build.yml`'s `vm` job) for merging.
 
 ```mermaid
 sequenceDiagram

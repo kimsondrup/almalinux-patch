@@ -3,7 +3,6 @@
 # config.env that do not yet have a GitHub release with an RPM for every
 # architecture. Prints GitHub Actions outputs (name=value lines):
 #
-#   pkgrel=<build number>
 #   srpm=["<kver>", ...]                               source RPMs to build
 #   rpm={"include":[{"kver":..,"arch":..,"runner":..}]} binary RPMs to build
 #   module={"include":[{.., "build":1}, {.., "build":2}]} the module of each,
@@ -24,7 +23,6 @@
 source "$(dirname "$0")/lib.sh"
 
 : "${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY to owner/repo}"
-pkgrel=${PKGREL:-$(pkgrel)}
 
 if [[ -n ${KERNELS:-} ]]; then
   kernels=$(tr ' ' '\n' <<<"$KERNELS" | sed '/^$/d' | sort -uV)
@@ -62,6 +60,7 @@ runner() {
 
 srpms=() rpms=() vmtests=() summary=''
 while read -r kver; do
+  pkgrel=${PKGREL:-$(pkgrel "$kver")}
   tag=$(release_tag "$kver" "$pkgrel")
   todo=()
   for arch in $ARCHES; do
@@ -86,7 +85,7 @@ while read -r kver; do
 done <<<"$kernels"
 
 {
-  echo "### Build plan (build number $pkgrel)"
+  echo "### Build plan"
   echo
   echo "| Kernel | Release | Status |"
   echo "|---|---|---|"
@@ -95,7 +94,6 @@ done <<<"$kernels"
 
 srpm_json=$(jq -cn '$ARGS.positional' --args "${srpms[@]}")
 rpm_json=$(printf '%s\n' "${rpms[@]}" | jq -cs '{include: .}')
-echo "pkgrel=$pkgrel"
 echo "srpm=$srpm_json"
 echo "rpm=$rpm_json"
 echo "module=$(jq -c '{include: [.include[] | (. + {build: 1}), (. + {build: 2})]}' <<<"$rpm_json")"

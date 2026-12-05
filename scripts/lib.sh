@@ -14,6 +14,8 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 kbase() { echo "${1%%-*}"; }
 # 5.14.0-741.29.1.el9_9 -> 741.29.1.el9_9
 krel() { echo "${1#*-}"; }
+# 5.14.0-741.29.1.el9_9 -> el9_9, the dist tag of the kernel's release
+kdist() { echo "${1##*.}"; }
 # 5.14.0-741.29.1.el9_9 -> 9.9, the vault directory the kernel is published in
 alma_minor() {
   local d=${1##*.el}
@@ -32,10 +34,30 @@ commits() {
   echo "$n"
 }
 
-# The build number that goes into the RPM release: it counts the patches, the
-# kmod spec and the module certificate, which every module signature names,
-# so rebuilt RPMs upgrade the earlier ones.
-pkgrel() { commits patches rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der; }
+# The directory of the patches a kernel gets, from the top of the repository:
+# patches/<dist tag> for a release with a backport of its own, because the
+# patches in patches/ do not apply to its cachefiles; else patches.
+patch_dir() { # kver
+  local d
+  d=patches/$(kdist "$1")
+  [[ -d $TOP/$d ]] || d=patches
+  echo "$d"
+}
+
+# The build number that goes into the RPM release of one kernel: it counts
+# the kernel's patches, the kmod spec and the module certificate, which every
+# module signature names, so rebuilt RPMs upgrade the earlier ones. The
+# backports in patches/<dist tag>/ are left out of the count of patches, so a
+# change to one release's backport rebuilds only that release.
+pkgrel() { # kver
+  local d
+  d=$(patch_dir "$1")
+  if [[ $d == patches ]]; then
+    commits patches ':(exclude)patches/*/*' rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der
+  else
+    commits "$d" rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der
+  fi
+}
 
 # Name of the GitHub release (and git tag) holding one build: the SRPM's NVR.
 release_tag() { # kver pkgrel

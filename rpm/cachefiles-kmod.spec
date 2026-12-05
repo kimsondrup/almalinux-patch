@@ -1,7 +1,8 @@
-# cachefiles.ko for one AlmaLinux kernel, with the patches in patches/.
+# cachefiles.ko for one AlmaLinux kernel, with the patches in patches/ (or
+# its release's backport, see scripts/lib.sh: patch_dir).
 #
 # This is a template. scripts/make-srpm.sh fills in the @...@ fields and adds
-# a Patch line for each file in patches/, then builds the source RPM. That
+# a Patch line for each of the kernel's patches, then builds the source RPM. That
 # source RPM stands on its own: on a machine with the matching kernel-devel,
 #   rpmbuild --rebuild cachefiles-kmod-<version>-<release>.src.rpm
 # builds the module again.

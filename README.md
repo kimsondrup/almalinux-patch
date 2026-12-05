@@ -1,10 +1,10 @@
 # kmod-cachefiles: patched cachefiles.ko for AlmaLinux 9
 
-AlmaLinux's own `cachefiles.ko`, rebuilt for every new AlmaLinux 9 kernel with
-this patch:
+AlmaLinux's own `cachefiles.ko`, rebuilt for every new AlmaLinux 9 kernel, and
+for the last kernels of 9.7 and 9.8, with this patch:
 
 - [cachefiles: Use the cache's credentials for reads and writes](https://lore.kernel.org/netfs/20261203120210.2-1-kim@sondrup.io/)
-  ([patches/](patches/))
+  ([patches/](patches/); 9.7 gets a backport of it, [patches/el9_7/](patches/el9_7/))
 
 Without the patch, a task confined by SELinux (for example a container running
 as `container_t`) that reads from NFS with fscache (`-o fsc`) cannot read the

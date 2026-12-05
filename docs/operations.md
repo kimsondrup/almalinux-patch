@@ -83,17 +83,19 @@ flowchart TD
 
 ### A new version of the patch
 
-Replace the file in `patches/` (they are applied in name order), open a pull
-request, merge it. The build number rises with the commit, so the next run
-rebuilds the newest kernels with a newer release, and users get it with
-`dnf upgrade`.
+Replace the file in `patches/` (they are applied in name order), and the
+backport in each `patches/<dist tag>/`, open a pull request, merge it. The
+build number rises with the commit, so the next run rebuilds the newest
+kernels with a newer release, and users get it with `dnf upgrade`.
 
 ### More AlmaLinux releases, kernels or architectures
 
 Edit [config.env](../config.env):
 
-- `ALMA_RELEASES`: add e.g. `9.8` to keep building the last kernels of an
-  older minor release next to `9`, which follows the newest.
+- `ALMA_RELEASES`: add e.g. `9.6` to keep building the last kernels of an
+  older minor release next to `9`, which follows the newest. If the srpm job
+  says the patch does not apply to it, add a backport for it in
+  `patches/<dist tag>/`, such as `patches/el9_7/`.
 - `KERNELS_PER_RELEASE`: how many of the newest kernels per release.
 - `ARCHES`: `x86_64 aarch64`.
 

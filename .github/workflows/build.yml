@@ -54,7 +54,6 @@ jobs:
       contents: read
       actions: write # keep the schedule enabled, see the last step
     outputs:
-      pkgrel: ${{ steps.plan.outputs.pkgrel }}
       srpm: ${{ steps.plan.outputs.srpm }}
       rpm: ${{ steps.plan.outputs.rpm }}
       module: ${{ steps.plan.outputs.module }}
@@ -78,7 +77,8 @@ jobs:
           KERNELS: ${{ inputs.kernels }}
           ARCHES: ${{ inputs.arches || (github.event_name == 'pull_request' && 'x86_64' || '') }}
           PLAN_ALL: ${{ github.event_name == 'pull_request' && '1' || '0' }}
-          PLAN_LIMIT: ${{ github.event_name == 'pull_request' && '1' || '' }}
+          # the newest kernel of each release, so each set of patches is built
+          KERNELS_PER_RELEASE: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: scripts/plan.sh >> "$GITHUB_OUTPUT"
       # GitHub disables scheduled workflows in repositories without activity
       # for 60 days. Enabling the workflow through the API counts as activity
@@ -137,10 +137,12 @@ jobs:
           dnf -y -q install rpm-build cpio git-core gcc make elfutils-libelf-devel kmod patch xz
           if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number counts commits
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Build the source RPM
         env:
           KVER: ${{ matrix.kver }}
-          PKGREL: ${{ needs.plan.outputs.pkgrel }}
         run: scripts/make-srpm.sh "$KVER" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
