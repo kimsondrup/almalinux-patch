@@ -5,9 +5,9 @@
 // job on main, told apart by the workflow file and the GitHub environment
 // of the job:
 //
-//	rpm      build.yml, environment "publish"     (the publish job)
-//	module   build.yml, no environment            (the sign job)
-//	release  function-release.yml, no environment (function releases)
+//	rpm               build.yml, environment "publish"     (the publish job)
+//	module            build.yml, no environment            (the sign job)
+//	function-release  function-release.yml, no environment (function releases)
 //
 // A job in any other environment (such as the github-pages deploy job) gets
 // nothing. The rules are compiled in: changing them takes a reviewed commit
@@ -86,7 +86,7 @@ var Default = Policy{
 	Rules: []Rule{
 		{Key: "rpm", Workflow: ".github/workflows/build.yml", Environment: "publish"},
 		{Key: "module", Workflow: ".github/workflows/build.yml"},
-		{Key: "release", Workflow: ".github/workflows/function-release.yml"},
+		{Key: "function-release", Workflow: ".github/workflows/function-release.yml"},
 	},
 }
 

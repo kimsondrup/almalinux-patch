@@ -76,7 +76,7 @@ func newFixture(t *testing.T) *fixture {
 			return c, nil
 		},
 		Policy: policy.Default,
-		KeyIDs: map[string]string{"rpm": "id-rpm", "module": "id-module", "release": "id-release"},
+		KeyIDs: map[string]string{"rpm": "id-rpm", "module": "id-module", "function-release": "id-function-release"},
 		Backend: func() (SignFunc, error) {
 			f.backendCalls++
 			return func(_ context.Context, keyID string, digest []byte) ([]byte, error) {
@@ -116,8 +116,8 @@ func TestFailFast(t *testing.T) {
 		{"pages deploy job, version", "Bearer pages", "GET", "/", 403, `in environment "github-pages"`},
 		{"build job asks for rpm key", "Bearer build", "POST", "/sign/rpm", 403, `may sign with key "module", not "rpm"`},
 		{"publish job asks for module key", "Bearer publish", "POST", "/sign/module", 403, `may sign with key "rpm", not "module"`},
-		{"build job asks for release key", "Bearer build", "POST", "/sign/release", 403, `may sign with key "module", not "release"`},
-		{"release job asks for module key", "Bearer release", "POST", "/sign/module", 403, `may sign with key "release", not "module"`},
+		{"build job asks for function-release key", "Bearer build", "POST", "/sign/function-release", 403, `may sign with key "module", not "function-release"`},
+		{"release job asks for module key", "Bearer release", "POST", "/sign/module", 403, `may sign with key "function-release", not "module"`},
 		{"unknown key", "Bearer build", "POST", "/sign/ssh", 403, `may sign with key "module", not "ssh"`},
 		{"unknown path", "Bearer build", "POST", "/sign", 404, "unknown path"},
 		{"wrong method", "Bearer build", "GET", "/sign/module", 405, "use POST"},
@@ -149,7 +149,7 @@ func TestSign(t *testing.T) {
 	for _, tt := range []struct{ token, key, keyID string }{
 		{"build", "module", "id-module"},
 		{"publish", "rpm", "id-rpm"},
-		{"release", "release", "id-release"},
+		{"release", "function-release", "id-function-release"},
 	} {
 		f := newFixture(t)
 		req := httptest.NewRequest("POST", "http://signer/sign/"+tt.key, strings.NewReader(body(digest)))
@@ -246,17 +246,23 @@ func TestBackendFailure(t *testing.T) {
 
 // TestKeyIDs checks that the signer reads a Key Manager ID for every key
 // setup writes one for (pubkeys.Names), from the variable it writes it to,
-// and that the names are those deployed functions already have.
+// and that the names are those deployed functions already have. Setup
+// still writes the function-release key's ID under the key's former name,
+// release, and the signer takes KEY_ID_FUNCTION_RELEASE before it.
 func TestKeyIDs(t *testing.T) {
-	want := map[string]string{}
 	for _, k := range pubkeys.Names {
 		t.Setenv(KeyIDVar(k), "id-"+k)
-		want[k] = "id-" + k
 	}
+	want := map[string]string{"rpm": "id-rpm", "module": "id-module", "function-release": "id-release"}
 	if got := keyIDs(policy.Default); !maps.Equal(got, want) {
 		t.Errorf("keyIDs = %v, want %v", got, want)
 	}
-	if got := KeyIDVar("rpm") + " " + KeyIDVar("module") + " " + KeyIDVar("release"); got != "KEY_ID_RPM KEY_ID_MODULE KEY_ID_RELEASE" {
+	t.Setenv("KEY_ID_FUNCTION_RELEASE", "id-function-release")
+	want["function-release"] = "id-function-release"
+	if got := keyIDs(policy.Default); !maps.Equal(got, want) {
+		t.Errorf("with KEY_ID_FUNCTION_RELEASE set, keyIDs = %v, want %v", got, want)
+	}
+	if got := KeyIDVar("rpm") + " " + KeyIDVar("module") + " " + KeyIDVar("release") + " " + KeyIDVar("function-release"); got != "KEY_ID_RPM KEY_ID_MODULE KEY_ID_RELEASE KEY_ID_FUNCTION_RELEASE" {
 		t.Errorf("variables %s", got)
 	}
 }

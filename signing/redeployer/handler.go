@@ -27,7 +27,9 @@
 //
 //	API_ACCESS_KEY, API_SECRET_KEY  (secret) API key allowed to deploy functions
 //	SIGNER_FUNCTION_ID, TELEMETRY_FUNCTION_ID, SELF_FUNCTION_ID
-//	RELEASE_PUBLIC_KEY  base64 of the release key's PEM
+//	FUNCTION_RELEASE_PUBLIC_KEY  base64 of the function release key's PEM
+//	                    (RELEASE_PUBLIC_KEY, the key's former name, while
+//	                    that is unset)
 //	CODE_VERSION        the deployed release
 //	OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS  (secret,
 //	                    optional) where traces and logs go
@@ -482,14 +484,30 @@ func run(ctx context.Context, mode string, newUpdater func() (*Updater, error)) 
 	return "", fmt.Errorf("unknown mode %q", mode)
 }
 
-func fromEnv(log *slog.Logger, tracer trace.Tracer) (*Updater, error) {
-	pemData, err := base64.StdEncoding.DecodeString(os.Getenv("RELEASE_PUBLIC_KEY"))
+// releaseKey reads the function release key from
+// FUNCTION_RELEASE_PUBLIC_KEY, or from RELEASE_PUBLIC_KEY while that is
+// unset: setup writes the new name only once the redeployer that reads it
+// runs, and until then the redeployer could not start without it.
+func releaseKey() (*rsa.PublicKey, error) {
+	name := "FUNCTION_RELEASE_PUBLIC_KEY"
+	if os.Getenv(name) == "" && os.Getenv("RELEASE_PUBLIC_KEY") != "" {
+		name = "RELEASE_PUBLIC_KEY"
+	}
+	pemData, err := base64.StdEncoding.DecodeString(os.Getenv(name))
 	if err != nil {
-		return nil, fmt.Errorf("RELEASE_PUBLIC_KEY: %w", err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	key, err := kms.ParsePublicKey(pemData)
 	if err != nil {
-		return nil, fmt.Errorf("RELEASE_PUBLIC_KEY: %w", err)
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return key, nil
+}
+
+func fromEnv(log *slog.Logger, tracer trace.Tracer) (*Updater, error) {
+	key, err := releaseKey()
+	if err != nil {
+		return nil, err
 	}
 	signerID, telemetryID, selfID := os.Getenv("SIGNER_FUNCTION_ID"), os.Getenv("TELEMETRY_FUNCTION_ID"), os.Getenv("SELF_FUNCTION_ID")
 	if signerID == "" || telemetryID == "" || selfID == "" {

@@ -141,14 +141,24 @@ func fromEnv() *Server {
 }
 
 // KeyIDVar is the environment variable that holds the Key Manager ID of
-// the key the policy calls name: KEY_ID_RPM for rpm.
-func KeyIDVar(name string) string { return "KEY_ID_" + strings.ToUpper(name) }
+// the key the policy calls name: KEY_ID_RPM for rpm, KEY_ID_FUNCTION_RELEASE
+// for function-release.
+func KeyIDVar(name string) string {
+	return "KEY_ID_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+}
 
-// keyIDs reads the Key Manager ID of each key p gives out.
+// keyIDs reads the Key Manager ID of each key p gives out. The
+// function-release key's ID comes from KEY_ID_RELEASE, its former name,
+// while KEY_ID_FUNCTION_RELEASE is unset: setup writes the new name only
+// once the signer that reads it runs, and until then the signer could not
+// sign function releases without it.
 func keyIDs(p policy.Policy) map[string]string {
 	ids := map[string]string{}
 	for _, r := range p.Rules {
 		ids[r.Key] = os.Getenv(KeyIDVar(r.Key))
+	}
+	if ids["function-release"] == "" {
+		ids["function-release"] = os.Getenv(KeyIDVar("release"))
 	}
 	return ids
 }
