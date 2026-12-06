@@ -125,6 +125,10 @@ the refresh run rebuilds on whatever patch Scaleway's runtime has.
 
 ### Function credentials and Sentry
 
+Nothing here expires or wears out, so nothing is ever due for renewal. An
+API key or the DSN is replaced only after one of the events [Accepted
+risks](security.md#accepted-risks) lists.
+
 | Task | Command, from the repository root |
 |---|---|
 | New API keys for the signer and redeployer | `go -C signing run ./cmd/signing-admin setup --rotate-api-keys` |
