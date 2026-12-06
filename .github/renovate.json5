@@ -33,6 +33,15 @@
       allowedVersions: '<5',
     },
     {
+      // The jobs that build, package and publish the el9 modules, and the el9
+      // specs, run in almalinux:9; almalinux:10 brings another compiler, rpm
+      // and dnf.
+      description: 'Keep the almalinux image on 9',
+      matchDatasources: ['docker'],
+      matchDepNames: ['almalinux'],
+      allowedVersions: '<10',
+    },
+    {
       // signing/go.mod's go directive picks the Scaleway runtime the
       // functions are built with (internal/bundle: SupportedRuntimes). Raise
       // it by hand once Scaleway offers that Go; CI fails a dependency update
