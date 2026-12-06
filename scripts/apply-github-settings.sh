@@ -26,7 +26,7 @@ log() { printf '==> %s\n' "$*" >&2; }
 
 for f in "$top"/.github/rulesets/*.json; do
   name=$(jq -r .name "$f")
-  id=$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$name\") | .id")
+  id=$(gh api "repos/$repo/rulesets" | jq -r --arg name "$name" '.[] | select(.name == $name) | .id')
   if [[ -n $id ]]; then
     log "Updating ruleset $name ($id)"
     gh api -X PUT "repos/$repo/rulesets/$id" --input "$f" >/dev/null

@@ -25,11 +25,17 @@ alma_minor() {
 # 5.14.0-741.29.1.el9_9 -> el9
 el_major() { local m; m=$(alma_minor "$1"); echo "el${m%%.*}"; }
 
+# The commits of main that touched any of the paths given, one per line.
+# Only main's own line of history (--first-parent): git's default history
+# simplification can drop a merged branch's commits, so a merge could make
+# the list shorter. Needs full git history.
+revs() { git -C "$TOP" rev-list --first-parent HEAD -- "$@"; }
+
 # The number of commits that touched any of the paths given: a release
-# number that grows whenever one of them changes. Needs full git history.
+# number that grows whenever one of them changes.
 commits() {
   local n
-  n=$(git -C "$TOP" rev-list --count HEAD -- "$@")
+  n=$(revs "$@" | wc -l)
   [[ $n -gt 0 ]] || die "no commit touches $* (shallow clone?)"
   echo "$n"
 }
@@ -45,18 +51,21 @@ patch_dir() { # kver
 }
 
 # The build number that goes into the RPM release of one kernel: it counts
-# the kernel's patches, the kmod spec and the module certificate, which every
-# module signature names, so rebuilt RPMs upgrade the earlier ones. The
-# backports in patches/<dist tag>/ are left out of the count of patches, so a
-# change to one release's backport rebuilds only that release.
+# the commits to the patches in patches/, the kmod spec, the module
+# certificate, which every module signature names, and the kernel's own
+# release's patches/<dist tag>/, whether that exists or not, so rebuilt RPMs
+# upgrade the earlier ones. Other releases' backports are left out, so a
+# change to one release's backport rebuilds only that release. Counting the
+# patches in patches/ for a release with a backport keeps its number from
+# falling when the backport is added or removed.
 pkgrel() { # kver
-  local d
-  d=$(patch_dir "$1")
-  if [[ $d == patches ]]; then
-    commits patches ':(exclude)patches/*/*' rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der
-  else
-    commits "$d" rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der
-  fi
+  local n
+  n=$({
+    revs patches ':(exclude)patches/*/*' rpm/cachefiles-kmod.spec keys/kmod-cachefiles-mok.der
+    revs "patches/$(kdist "$1")"
+  } | sort -u | wc -l)
+  [[ $n -gt 0 ]] || die "no commit touches the patches of $1 (shallow clone?)"
+  echo "$n"
 }
 
 # Name of the GitHub release (and git tag) holding one build: the SRPM's NVR.

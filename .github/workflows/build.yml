@@ -7,9 +7,11 @@ name: build
 #
 # Pushing a change to patches/ or rpm/cachefiles-kmod.spec raises the build
 # number (scripts/lib.sh: pkgrel), so the newest kernels are rebuilt with it.
-# Every push and manual run redeploys the repository, even with nothing to
-# build, so changes to scripts/publish.sh, keys/ and the kmod-cachefiles
-# package (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*) go out at once.
+# Every run redeploys the repository, even with nothing to build, so
+# changes to scripts/publish.sh, keys/ and the kmod-cachefiles package
+# (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*) go out at once, and a
+# site left behind its releases (a failed deploy, a run that published
+# nothing) is made whole by the next scheduled run.
 # Every pull request builds and tests the newest kernel for x86_64, signs
 # with throwaway keys and publishes nothing. It has no path filter, so the
 # main ruleset can require the vm job: no change, Renovate's included, merges
@@ -347,7 +349,7 @@ jobs:
   publish:
     needs: [plan, tools, rpm, vmtest]
     # publish whatever built and passed the VM test, even if other builds failed
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.plan.outputs.count != '0' || github.event_name != 'schedule') }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.tools.result == 'success' }}
     runs-on: ubuntu-24.04
     container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
     # The signer signs packages and repodata only for jobs in this
@@ -408,7 +410,7 @@ jobs:
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-          REBUILD_SITE: ${{ github.event_name != 'schedule' && '1' || '' }}
+          REBUILD_SITE: '1'
         run: |
           mkdir -p dist
           scripts/publish.sh dist site >> "$GITHUB_OUTPUT"

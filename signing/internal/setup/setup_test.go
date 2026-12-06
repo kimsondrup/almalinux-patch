@@ -37,6 +37,8 @@ type fakeScaleway struct {
 	keys      []map[string]any  // the Key Manager keys listed
 	renamed   []string          // "<id> <new name>" of each key renamed
 	created   []string          // names of the keys created
+	apiKeys   []string          // access keys of the application's API keys listed
+	deleted   []string          // access keys of the API keys deleted
 }
 
 // setup returns a Setup that talks to the fake.
@@ -73,6 +75,11 @@ func (f *fakeScaleway) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"id": id, "name": k.Name})
 		return
 	}
+	if k, ok := strings.CutPrefix(call, "DELETE /iam/v1alpha1/api-keys/"); ok {
+		f.deleted = append(f.deleted, k)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if f.building > 0 && (call == "PATCH "+fn || call == "POST "+crons) {
 		f.refused = append(f.refused, call)
 		w.WriteHeader(http.StatusConflict)
@@ -95,7 +102,11 @@ func (f *fakeScaleway) serve(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"type":"invalid_arguments","message":"invalid argument(s)","details":[{"argument_name":"organization_id","reason":"required"}]}`)
 			return
 		}
-		io.WriteString(w, `{"api_keys":[],"total_count":0}`)
+		list := []map[string]string{}
+		for _, k := range f.apiKeys {
+			list = append(list, map[string]string{"access_key": k})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"api_keys": list, "total_count": len(list)})
 	case "POST /iam/v1alpha1/api-keys":
 		io.WriteString(w, `{"access_key":"SCWNEWXXXXXXXXXXXXXX","secret_key":"33333333-3333-3333-3333-333333333333"}`)
 	case "PATCH " + fn:
@@ -143,7 +154,7 @@ var fn = &function.Function{ID: "fn", Name: SignerName, Status: function.Functio
 func TestAPIKeyListsInTheOrganization(t *testing.T) {
 	f := &fakeScaleway{}
 	app := &iam.Application{ID: "app", Name: SignerApp}
-	if err := f.setup(t).apiKey(context.Background(), &State{ProjectID: "project"}, app, fn); err != nil {
+	if _, err := f.setup(t).apiKey(context.Background(), &State{ProjectID: "project"}, app, fn); err != nil {
 		t.Fatal(err)
 	}
 	if f.listedOrg != org {
@@ -157,11 +168,42 @@ func TestAPIKeyListsInTheOrganization(t *testing.T) {
 func TestAPIKeyWaitsOutABuild(t *testing.T) {
 	f := &fakeScaleway{building: 2}
 	app := &iam.Application{ID: "app", Name: SignerApp}
-	if err := f.setup(t).apiKey(context.Background(), &State{ProjectID: "project"}, app, fn); err != nil {
+	if _, err := f.setup(t).apiKey(context.Background(), &State{ProjectID: "project"}, app, fn); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.refused) > 0 {
 		t.Errorf("changed the function during its build: %q", f.refused)
+	}
+}
+
+// TestAPIKeyKeepsTheOldKeys checks that apiKey leaves the application's
+// other keys in place and returns them: the function runs with the old key
+// until its rebuild with the new one ends, so deleting them here would stop
+// it signing, and for good if that rebuild fails.
+func TestAPIKeyKeepsTheOldKeys(t *testing.T) {
+	f := &fakeScaleway{apiKeys: []string{"SCWOLDXXXXXXXXXXXXXX"}}
+	s := f.setup(t)
+	s.RotateAPIKeys = true
+	app := &iam.Application{ID: "app", Name: SignerApp}
+	old, err := s.apiKey(context.Background(), &State{ProjectID: "project"}, app, fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.deleted) > 0 {
+		t.Errorf("deleted API keys %q before the function runs with the new one", f.deleted)
+	}
+	var got []string
+	for _, k := range old {
+		got = append(got, k.AccessKey)
+	}
+	if !slices.Equal(got, f.apiKeys) {
+		t.Errorf("returned the old keys %q, want %q", got, f.apiKeys)
+	}
+	if err := s.deleteAPIKeys(context.Background(), app, old); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.deleted, f.apiKeys) {
+		t.Errorf("deleteAPIKeys deleted %q, want %q", f.deleted, f.apiKeys)
 	}
 }
 

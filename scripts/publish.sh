@@ -140,8 +140,8 @@ mkdir "$pool"
 if [[ -n $local_only ]]; then
   if [[ ${#new[@]} -gt 0 ]]; then cp "${new[@]}" "$pool/"; fi
 else
-  gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' |
-    grep '^cachefiles-kmod-' |
+  gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
+    --jq '.[].tagName | select(startswith("cachefiles-kmod-"))' |
     while read -r tag; do
       gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.rpm' --dir "$pool" --skip-existing
     done
@@ -260,6 +260,9 @@ baseurl=${pages_url}el\$releasever/\$basearch/
 enabled=1
 # kmod-cachefiles holds new kernels back until it sees their module here
 metadata_expire=6h
+# if this site cannot be reached, dnf goes on without it; kmod-cachefiles
+# then holds back every kernel that is not installed yet
+skip_if_unavailable=1
 $gpgcheck
 
 [kmod-cachefiles-source]
