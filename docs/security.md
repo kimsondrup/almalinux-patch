@@ -128,9 +128,26 @@ Only these can make the signer sign:
   sign anything. The redeployer's key, which may manage the functions, is
   worth as much as the signer's and is kept the same way. GitHub holds no
   secret at all: its jobs prove who they are with GitHub's short-lived OIDC
-  tokens. Rotate only when a key may have leaked, such as through a bug that
-  logs the environment, or when someone who could deploy the functions
-  should no longer be able to: `signing-admin setup --rotate-api-keys`.
+  tokens.
+
+  Nothing wears a key out, so no key is ever due. One is replaced
+  (`signing-admin setup --rotate-api-keys`) only if something specific
+  happens:
+
+  - Its value turns up outside the function: in a log line, a Sentry event,
+    a file or a commit.
+  - Someone other than the maintainer could have deployed a function, for
+    example because the `scw` credentials on the maintainer's machine were
+    exposed. The keys are then the smaller part: replace those credentials,
+    deploy the signed release again (`signing-admin deploy --release`) and
+    check what was signed meanwhile.
+  - Someone who could deploy the functions loses that right.
+  - Scaleway reports an incident that touches function secrets.
+
+  Nothing on GitHub's side is such an event, since GitHub holds no secret.
+  The Sentry DSN is kept the same way and only lets its holder send events
+  into the Sentry project; it is replaced (`signing-admin telemetry`) only if
+  it turns up outside the functions.
 
 ## Settings it relies on
 

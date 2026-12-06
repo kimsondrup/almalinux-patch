@@ -125,9 +125,9 @@ the refresh run rebuilds on whatever patch Scaleway's runtime has.
 
 ### Function credentials and Sentry
 
-Nothing here expires, so nothing is renewed on a schedule: replace an API
-key or the DSN only when it may have leaked. [Accepted
-risks](security.md#accepted-risks) says why.
+Nothing here expires or wears out, so nothing is ever due for renewal. An
+API key or the DSN is replaced only after one of the events [Accepted
+risks](security.md#accepted-risks) lists.
 
 | Task | Command, from the repository root |
 |---|---|
