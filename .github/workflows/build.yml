@@ -100,12 +100,11 @@ jobs:
         if: env.ACT
         run: dnf -y -q install tar gzip git-core && dnf -y -q module install nodejs:24/minimal
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/go
         with:
-          go-version: stable
           # No cache: any job on main can write one, and this job builds the
           # kmod-sign that the signing jobs run.
-          cache: false
+          cache: 'false'
       - name: Build kmod-sign
         working-directory: signing
         run: |

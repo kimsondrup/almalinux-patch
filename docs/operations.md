@@ -118,10 +118,12 @@ or no longer calls the functions' runtime available; its Sentry Crons issue
    and [test/hygiene/go.mod](../test/hygiene/go.mod), which are not deployed
    and only follow along
 
-Merging makes a release on the new runtime, and the next `go-runtime` run
-closes the issue. Renovate does not touch the directive; when a dependency
-needs a newer Go, its update fails the checks. Patch releases need nothing:
-the refresh run rebuilds on whatever patch Scaleway's runtime has.
+Merging makes a release on the new runtime and moves every workflow to the
+new Go ([.github/actions/go](../.github/actions/go/action.yml)), and the
+next `go-runtime` run closes the issue. Renovate does not touch the
+directive; when a dependency needs a newer Go, its update fails the checks.
+Patch releases need nothing: the refresh run rebuilds on whatever patch
+Scaleway's runtime has, and the workflows set up the newest one.
 
 ### Function credentials and Sentry
 

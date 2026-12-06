@@ -1,0 +1,36 @@
+name: Go of the functions
+description: >-
+  Sets up the newest release of the Go minor version that signing/go.mod's
+  go directive names, which is the version of the Scaleway runtime the
+  functions are built with (signing/internal/bundle). Every job that runs
+  Go uses it, so the tests, kmod-sign and the tools run on the functions'
+  minor version. Needs the repository checked out.
+inputs:
+  cache:
+    description: Restore and save the module and build caches
+    default: 'true'
+  cache-dependency-path:
+    description: The go.sum files the cache key is made from
+    default: signing/go.sum
+outputs:
+  version:
+    description: The version that was set up, as a pattern such as 1.26.x
+    value: ${{ steps.version.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: |
+        # go 1.26.0 -> 1.26.x
+        version=$(awk '$1 == "go" { split($2, v, "."); print v[1] "." v[2] ".x" }' "$GITHUB_WORKSPACE/signing/go.mod")
+        if [ -z "$version" ]; then
+          echo "::error::signing/go.mod has no go directive"
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ steps.version.outputs.version }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}

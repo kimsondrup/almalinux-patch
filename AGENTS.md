@@ -71,7 +71,8 @@ Breaking one of these fails silently or opens a way to a signature.
   or body is read, and a new route goes after that check. Nothing a request
   carries chooses a URL the function calls.
 - **`signing/go.mod`'s `go` directive is `1.N.0`, with no `toolchain` line.**
-  It picks the Scaleway runtime ([internal/bundle](signing/internal/bundle/bundle.go));
+  It picks the Scaleway runtime ([internal/bundle](signing/internal/bundle/bundle.go))
+  and the Go every workflow sets up ([.github/actions/go](.github/actions/go/action.yml));
   [docs/function-releases.md](docs/function-releases.md#go-versions-and-scaleway-runtimes)
   says why. Renovate leaves it alone.
 - **A change to the function zip is a release.** The zip carries only what
