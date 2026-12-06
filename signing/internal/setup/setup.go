@@ -230,10 +230,12 @@ func (s *Setup) Run(ctx context.Context) (*State, error) {
 	}
 
 	// secrets, first code, crons
-	if err := s.apiKey(ctx, st, signerApp, st.Signer); err != nil {
+	signerOld, err := s.apiKey(ctx, st, signerApp, st.Signer)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.apiKey(ctx, st, redeployerApp, st.Redeployer); err != nil {
+	redeployerOld, err := s.apiKey(ctx, st, redeployerApp, st.Redeployer)
+	if err != nil {
 		return nil, err
 	}
 	d := s.deployer()
@@ -257,6 +259,14 @@ func (s *Setup) Run(ctx context.Context) (*State, error) {
 				return nil, err
 			}
 		}
+	}
+	// Until a function's rebuild with its new key ends, it still runs with
+	// the old one; a failed rebuild has returned above and left it.
+	if err := s.deleteAPIKeys(ctx, signerApp, signerOld); err != nil {
+		return nil, err
+	}
+	if err := s.deleteAPIKeys(ctx, redeployerApp, redeployerOld); err != nil {
+		return nil, err
 	}
 	// A cron runs the redeployer's code, which it has from here on.
 	if err := s.crons(ctx, st.Redeployer); err != nil {
@@ -553,22 +563,23 @@ func (s *Setup) setEnv(ctx context.Context, fn *function.Function, env map[strin
 }
 
 // apiKey gives fn an API key of app in its secret variables, when it has
-// none or when rotating, and then deletes the application's other keys.
-func (s *Setup) apiKey(ctx context.Context, st *State, app *iam.Application, fn *function.Function) error {
+// none or when rotating, and returns the application's other keys, for
+// deleteAPIKeys once fn runs with the new one.
+func (s *Setup) apiKey(ctx context.Context, st *State, app *iam.Application, fn *function.Function) ([]*iam.APIKey, error) {
 	opt := scw.WithContext(ctx)
 	if app == nil {
 		s.say("function %s needs an API key once its application exists", fn.Name)
-		return nil
+		return nil, nil
 	}
 	has := slices.ContainsFunc(fn.SecretEnvironmentVariables, func(v *function.SecretHashedValue) bool { return v.Key == "API_SECRET_KEY" })
 	if has && !s.RotateAPIKeys {
 		s.say("function %s has its API key", fn.Name)
-		return nil
+		return nil, nil
 	}
 	// The SDK fills in no organization here, and the API requires one.
 	old, err := s.iam.ListAPIKeys(&iam.ListAPIKeysRequest{OrganizationID: &s.OrganizationID, ApplicationID: &app.ID}, opt, scw.WithAllPages())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var created *iam.APIKey
 	if err := s.do(fmt.Sprintf("create an API key for %s and put it in the secrets of function %s", app.Name, fn.Name), func() error {
@@ -596,12 +607,17 @@ func (s *Setup) apiKey(ctx context.Context, st *State, app *iam.Application, fn 
 		}, opt)
 		return err
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	s.changed(fn)
-	for _, k := range old.APIKeys {
+	return old.APIKeys, nil
+}
+
+// deleteAPIKeys deletes keys, API keys of app.
+func (s *Setup) deleteAPIKeys(ctx context.Context, app *iam.Application, keys []*iam.APIKey) error {
+	for _, k := range keys {
 		if err := s.do(fmt.Sprintf("delete the old API key %s of %s", k.AccessKey, app.Name), func() error {
-			return s.iam.DeleteAPIKey(&iam.DeleteAPIKeyRequest{AccessKey: k.AccessKey}, opt)
+			return s.iam.DeleteAPIKey(&iam.DeleteAPIKeyRequest{AccessKey: k.AccessKey}, scw.WithContext(ctx))
 		}); err != nil {
 			return err
 		}
