@@ -29,19 +29,25 @@ push to `main` that changes one of the paths its `on:` section names,
 
 ```mermaid
 sequenceDiagram
-  participant wf as function-release.yml (main)
+  participant build as build jobs a, b
+  participant sign as sign job
   participant signer
+  participant pub as publish job
   participant gh as GitHub releases
   participant rd as redeployer
-  wf->>wf: go vet, go test
-  wf->>wf: build the function zip (reproducible),<br/>manifest: version, commit, runtime, zip SHA-256
+  Note over build: no OIDC token,<br/>no write access
+  build->>build: go vet, go test (build a)
+  build->>build: build the function zip (reproducible),<br/>manifest: version, commit, runtime, zip SHA-256,<br/>and kmod-sign
+  build->>sign: both builds
+  sign->>sign: compare them byte for byte
   alt same zip as the last release
-    wf->>wf: stop, no release
+    sign->>sign: stop, no release
   else changed
-    wf->>signer: function-release key: manifest digest
-    signer-->>wf: signature
-    wf->>wf: verify with keys/function-release-signing-key.pem
-    wf->>gh: function-vX.Y.Z: zip, manifest.json, manifest.json.sig
+    sign->>signer: function-release key: manifest digest
+    signer-->>sign: signature
+    sign->>sign: verify with keys/function-release-signing-key.pem
+    sign->>pub: zip, manifest.json, manifest.json.sig
+    pub->>gh: function-vX.Y.Z
   end
   Note over rd: at the next update run
   rd->>gh: list releases, download the newest
@@ -59,6 +65,11 @@ sequenceDiagram
   reproducible: the same source always gives the same bytes, so an
   unchanged zip is not released again, and an update to a module only the
   tools use (such as `golang.org/x/crypto` or go-crypto) leaves it as it was.
+- **Only the sign job can get a signature.** A function release decides
+  what the signer runs, and so every key it signs with. The build jobs,
+  which run Go, get no OIDC token and no write access. The sign job builds
+  nothing: it runs the kmod-sign both builds made, and signs only if the two
+  builds are byte for byte the same. The publish job gets no OIDC token.
 - **The version** is the last `function-v` tag with the patch number raised,
   or `1.0.0` for the first release. Run
   `gh workflow run function-release.yml -f version=X.Y.Z` for anything else.
