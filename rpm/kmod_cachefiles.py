@@ -20,7 +20,13 @@
 #   dnf --disableplugin=kmod_cachefiles upgrade
 # and turn the plugin off with enabled=0 in /etc/dnf/plugins/kmod_cachefiles.conf.
 # dnf and dnf-automatic use it; PackageKit (Cockpit, GNOME Software) does not.
+#
+# When the repository cannot be reached, dnf goes on without it, unless its
+# .repo file sets skip_if_unavailable itself. AlmaLinux's dnf.conf sets it
+# to False, which would fail every dnf run while the site is down; without
+# the repository, every kernel that is not installed is held back.
 
+import configparser
 import functools
 import logging
 
@@ -29,6 +35,7 @@ import dnf
 logger = logging.getLogger('dnf.plugin')
 
 KMOD_PREFIX = 'kmod-cachefiles-'
+REPO_ID = 'kmod-cachefiles'
 
 
 def kernel_build(sourcerpm):
@@ -41,8 +48,23 @@ def kernel_build(sourcerpm):
     return parts[1] + '-' + parts[2]
 
 
+def sets_skip(repofile):
+    """Whether the .repo file sets skip_if_unavailable for REPO_ID."""
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read(repofile)
+    except configparser.Error:
+        return False
+    return parser.has_option(REPO_ID, 'skip_if_unavailable')
+
+
 class KmodCachefiles(dnf.Plugin):
     name = 'kmod_cachefiles'
+
+    def config(self):
+        repo = self.base.repos.get(REPO_ID)
+        if repo is not None and not sets_skip(repo.repofile):
+            repo.skip_if_unavailable = True
 
     def sack(self):
         sack = self.base.sack
