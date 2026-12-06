@@ -149,9 +149,21 @@ new release.
 
 When AlmaLinux ships the fix, the patch stops applying and the srpm job
 fails for new kernels. The dnf plugin then holds those kernels back on every
-machine that uses the repository, so users should remove the packages:
-`sudo dnf remove 'kmod-cachefiles*'`. Say so in the README, then disable
-the build workflow.
+machine that uses the repository. A last `kmod-cachefiles` without the
+plugin lifts the hold: the `dnf upgrade` that installs it still runs the
+old plugin, and the next one installs the new kernels.
+
+1. In [rpm/kmod-cachefiles.spec](../rpm/kmod-cachefiles.spec), drop the
+   plugin: `Source0`, `Source1`, their `install` lines and their lines in
+   `%files`. The package still pulls in the modules already built, which do
+   no harm, and its release grows with the commit, so dnf upgrades to it.
+2. Say in the README that the repository is retired, and that
+   `sudo dnf remove 'kmod-cachefiles*'` takes away what is left.
+3. Merge. The push run publishes the new `kmod-cachefiles` although the new
+   kernels fail to build.
+4. Disable the build workflow (`gh workflow disable build.yml`). Leave the
+   site up, so machines that have not upgraded yet still get the last
+   package.
 
 ## When something fails
 
