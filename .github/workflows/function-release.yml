@@ -1,12 +1,19 @@
 name: function release
 
 # Releases the signing functions (signing/). When their code on main
-# changes, build the function zip (reproducible), sign its manifest with the
-# function release key through the signer (that key never leaves Scaleway either) and
-# publish both as the GitHub release function-vX.Y.Z. The redeployer
-# function deploys it at its next update run, after checking the signature
-# (signing/redeployer: Crons). A zip identical to the last release's is not
-# released again.
+# changes, two build jobs each test it and build the function zip
+# (reproducible), its manifest and kmod-sign. The sign job builds nothing:
+# only if both builds made the same bytes does it sign the manifest with the
+# function release key through the signer (that key never leaves Scaleway
+# either), running the kmod-sign they agree on. The publish job publishes
+# the zip, the manifest and its signature as the GitHub release
+# function-vX.Y.Z. The redeployer function deploys it at its next update
+# run, after checking the signature (signing/redeployer: Crons). A zip
+# identical to the last release's is not released again.
+#
+# A function release decides what the signer runs, and so every key it
+# signs with: only the sign job gets id-token: write, and the jobs that run
+# Go get no token and no write access.
 #
 # The version is the last one with the patch number raised; run it by hand
 # with a version for anything else:
@@ -30,23 +37,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  plan:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write # the release and its tag
-      id-token: write # the signer signs with the function release key for this workflow only
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      last: ${{ steps.version.outputs.last }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/go
-        with:
-          # No cache: any job on main can write one, and this job signs.
-          cache: 'false'
-      - name: Test
-        working-directory: signing
-        run: go vet ./... && go test ./...
-      - name: Build the functions
-        id: bundle
-        working-directory: signing
+      - name: Choose the version
+        id: version
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
@@ -57,31 +55,108 @@ jobs:
           if [ -z "$VERSION" ]; then
             if [ -z "$last" ]; then VERSION=1.0.0; else VERSION=$(echo "$last" | awk -F. '{print $1"."$2"."$3+1}'); fi
           fi
-          go run ./cmd/signing-admin bundle --version "$VERSION" --commit "$GITHUB_SHA" --out ../release
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if [ -n "$last" ] && [ -z "$INPUT_VERSION" ]; then
-            old=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/function-v$last/manifest.json" | jq -r .zip.sha256)
-            if [ "$old" = "$(jq -r .zip.sha256 ../release/manifest.json)" ]; then
-              echo "The functions are unchanged since $last: no release" | tee -a "$GITHUB_STEP_SUMMARY"
-              echo "unchanged=true" >> "$GITHUB_OUTPUT"
-            fi
+          # the sign job compares the zip with this release's; a version
+          # given by hand is released either way
+          if [ -z "$INPUT_VERSION" ]; then echo "last=$last" >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: plan
+    name: build ${{ matrix.build }}
+    strategy:
+      matrix:
+        build: [a, b]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          # No cache: any job on main can write one, and what this job
+          # builds is signed.
+          cache: 'false'
+      - name: Test
+        if: matrix.build == 'a'
+        working-directory: signing
+        run: go vet ./... && go test ./...
+      - name: Build the functions and kmod-sign
+        working-directory: signing
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          go run ./cmd/signing-admin bundle --version "$VERSION" --commit "$GITHUB_SHA" --out ../out/release
+          CGO_ENABLED=0 go build -trimpath -o ../out/kmod-sign ./cmd/kmod-sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.build }}
+          path: out
+          if-no-files-found: error
+
+  sign:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # the signer signs with the function release key for this workflow only
+    outputs:
+      unchanged: ${{ steps.unchanged.outputs.unchanged }}
+    steps:
+      # config.env and keys/
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: builds
+      - name: Compare the two builds
+        run: diff -r builds/build-a builds/build-b || { echo "::error::the two builds differ"; exit 1; }
+      - name: Stop if the last release has this zip
+        id: unchanged
+        if: needs.plan.outputs.last != ''
+        env:
+          LAST: ${{ needs.plan.outputs.last }}
+        run: |
+          old=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/function-v$LAST/manifest.json" | jq -r .zip.sha256)
+          if [ "$old" = "$(jq -r .zip.sha256 builds/build-a/release/manifest.json)" ]; then
+            echo "The functions are unchanged since $LAST: no release" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Sign the manifest
-        if: steps.bundle.outputs.unchanged != 'true'
-        working-directory: signing
+        if: steps.unchanged.outputs.unchanged != 'true'
         run: |
-          . ../config.env
+          . ./config.env
           [ -n "$SIGNER_URL" ] || { echo "SIGNER_URL is empty in config.env" >&2; exit 1; }
-          go build -o "$RUNNER_TEMP/kmod-sign" ./cmd/kmod-sign
+          kmod_sign=builds/build-a/kmod-sign
+          chmod 0755 "$kmod_sign" # artifacts do not keep the mode
           export KMOD_SIGN_KEYS=$GITHUB_WORKSPACE/keys
-          KMOD_SIGNER_URL=$SIGNER_URL "$RUNNER_TEMP/kmod-sign" blob --key function-release -o ../release/manifest.json.sig ../release/manifest.json
+          release=builds/build-a/release
+          KMOD_SIGNER_URL=$SIGNER_URL "$kmod_sign" blob --key function-release -o "$release/manifest.json.sig" "$release/manifest.json"
           # what the redeployer will check, against the committed public key
-          "$RUNNER_TEMP/kmod-sign" verify-blob --key function-release ../release/manifest.json.sig ../release/manifest.json
+          "$kmod_sign" verify-blob --key function-release "$release/manifest.json.sig" "$release/manifest.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.unchanged.outputs.unchanged != 'true'
+        with:
+          name: signed
+          path: builds/build-a/release
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, sign]
+    if: needs.sign.outputs.unchanged != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the release and its tag
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: release
       - name: Publish the release
-        if: steps.bundle.outputs.unchanged != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.bundle.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           {
             echo "The signing functions (signing/) at $GITHUB_SHA, for Scaleway's $(jq -r .runtime release/manifest.json) runtime."
