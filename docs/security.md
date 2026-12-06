@@ -117,8 +117,20 @@ Only these can make the signer sign:
   emails, in the owner's Sentry project.
 - **The redeployer uses GitHub's API without a token**, so rate limits can
   delay an update to a later update run.
-- **Keys are not rotated.** Replacing the module key means every user
-  enrolls a new certificate.
+- **The signing keys are not rotated.** Replacing the module key means every
+  user enrolls a new certificate.
+- **The functions' API keys do not expire and are not rotated.** Rotation
+  limits what an unnoticed leak is worth, and these keys have no way out:
+  `signing-admin setup` writes them straight into the functions' secret
+  variables, which Scaleway's API returns only as hashes, and nothing prints
+  or stores them anywhere else. To get one, someone would have to run code in
+  a function, and whoever can deploy a function can already make the signer
+  sign anything. The redeployer's key, which may manage the functions, is
+  worth as much as the signer's and is kept the same way. GitHub holds no
+  secret at all: its jobs prove who they are with GitHub's short-lived OIDC
+  tokens. Rotate only when a key may have leaked, such as through a bug that
+  logs the environment, or when someone who could deploy the functions
+  should no longer be able to: `signing-admin setup --rotate-api-keys`.
 
 ## Settings it relies on
 

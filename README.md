@@ -14,6 +14,10 @@ and the data is fetched from the server again.
 Only the module is packaged. You keep running AlmaLinux's kernel and get its
 updates as usual.
 
+Everything is signed with keys that never leave Scaleway Key Manager, and
+only for code merged to `main`. GitHub holds no secret, and there are no API
+keys to rotate ([How it is made](#how-it-is-made)).
+
 ## Install
 
 The repository is at
@@ -137,9 +141,23 @@ x86_64 and aarch64, and boots it in a VM with Secure Boot on. Only then does
 it sign the packages, release them on GitHub and regenerate the
 [repository on GitHub Pages](https://kimsondrup.github.io/almalinux-patch/).
 
-No signing key is in GitHub. The module, the packages and the repodata are
-signed by a function on Scaleway that holds the keys in Scaleway Key Manager
-and signs only for this repository's workflow on `main`.
+The signing is built so that only code merged to `main` gets a signature,
+and so that nothing needs renewing:
+
+- **The keys never leave Scaleway Key Manager.** The module, the packages
+  and the repodata are signed by a function on Scaleway that asks Key
+  Manager for each signature.
+- **Only `main` gets a signature.** The function checks each request's
+  GitHub OIDC token and signs only for this repository's workflows on
+  `main`, so every signature comes from code that reached `main` through a
+  pull request.
+- **A module is signed only when two builds of it agree**, in a job that
+  builds nothing itself.
+- **Nothing to rotate.** GitHub holds no secret at all: each job proves who
+  it is with a short-lived token from GitHub. The functions' own Scaleway API
+  keys never leave Scaleway and do not expire, and neither do the signing
+  keys, so nothing has to be renewed on a schedule. [Accepted
+  risks](docs/security.md#accepted-risks) says why that is safe.
 
 The [documentation](docs/README.md) covers the rest:
 
