@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version: '1.27.4'
           cache-dependency-path: |
             signing/go.sum
             signing/test/el9/go.sum
@@ -96,7 +96,7 @@ jobs:
         run: shellcheck scripts/*.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version: '1.27.4'
           cache-dependency-path: test/hygiene/go.sum
       - name: hygiene
         working-directory: test/hygiene
@@ -120,5 +120,7 @@ jobs:
       - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
         with:
           repo-checkout: false
+          # Not pinned like setup-go's go-version: Renovate does not update
+          # this input, and this job gets no token.
           go-version-input: stable
           work-dir: signing

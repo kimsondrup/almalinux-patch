@@ -156,5 +156,6 @@ in its [telemetry](telemetry.md), and `"go"` in the signer's `GET /` answer.
 The directive holds back only the language version and the standard
 library API the code may use (`go vet` reports newer API). Everything Go
 builds on GitHub Actions, the tests, kmod-sign, signing-admin and the zip,
-uses the newest Go (`go-version: stable`). Only the functions themselves are
+uses the Go that `setup-go`'s `go-version` pins in the workflows, which
+Renovate keeps at the newest release. Only the functions themselves are
 compiled by Scaleway, with the runtime's Go.
