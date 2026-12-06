@@ -127,9 +127,10 @@ AlmaLinux's `cachefiles.ko` until its build is out and `dnf upgrade` adds it.
 Only the standard kernel is built: not `kernel-rt`, `kernel-64k` or `kernel-debug`.
 
 If AlmaLinux ever ships the fix itself, the patch no longer applies and new
-kernels are no longer built, so the plugin would hold them back for good.
-The repository will then say so; remove the packages
-(`sudo dnf remove 'kmod-cachefiles*'`) to get kernel updates again.
+kernels are no longer built. A last update of `kmod-cachefiles` then
+removes the plugin, so the `dnf upgrade` after it installs new kernels
+again, and the repository will say so; remove the packages
+(`sudo dnf remove 'kmod-cachefiles*'`) whenever you like.
 
 ## How it is made
 
