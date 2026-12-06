@@ -140,8 +140,8 @@ mkdir "$pool"
 if [[ -n $local_only ]]; then
   if [[ ${#new[@]} -gt 0 ]]; then cp "${new[@]}" "$pool/"; fi
 else
-  gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' |
-    grep '^cachefiles-kmod-' |
+  gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
+    --jq '.[].tagName | select(startswith("cachefiles-kmod-"))' |
     while read -r tag; do
       gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.rpm' --dir "$pool" --skip-existing
     done
