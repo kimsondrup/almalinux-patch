@@ -260,6 +260,9 @@ baseurl=${pages_url}el\$releasever/\$basearch/
 enabled=1
 # kmod-cachefiles holds new kernels back until it sees their module here
 metadata_expire=6h
+# if this site cannot be reached, dnf goes on without it; kmod-cachefiles
+# then holds back every kernel that is not installed yet
+skip_if_unavailable=1
 $gpgcheck
 
 [kmod-cachefiles-source]
