@@ -153,8 +153,14 @@ The refresh run rebuilds the functions with whatever patch that is, and
 each function reports the Go it was built with: `process.runtime.version`
 in its [telemetry](telemetry.md), and `"go"` in the signer's `GET /` answer.
 
-The directive holds back only the language version and the standard
-library API the code may use (`go vet` reports newer API). Everything Go
-builds on GitHub Actions, the tests, kmod-sign, signing-admin and the zip,
-uses the newest Go (`go-version: stable`). Only the functions themselves are
-compiled by Scaleway, with the runtime's Go.
+The directive also picks the Go of everything else. Every workflow sets up
+the newest release of the directive's minor version
+([.github/actions/go](../.github/actions/go/action.yml)), so the tests,
+kmod-sign, signing-admin and the zip are built and run with the minor
+version the functions run on. Go supports a minor version until two newer
+ones are out ([Go release policy](https://go.dev/doc/devel/release#policy)),
+and the `go-runtime` run reports a newer Scaleway runtime as soon as there
+is one. A new minor version comes only with a change to the directive; a
+new patch release reaches the workflows when Go publishes it, without a
+pull request. Only the functions themselves are compiled by Scaleway, with
+the runtime's Go, at a patch release of Scaleway's choosing.
