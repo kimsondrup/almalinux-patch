@@ -9,20 +9,20 @@
 //
 // Every request is checked in this order and fails at the first problem:
 //
-//  1. the Authorization header holds a token of sane size (401)
-//  2. go-oidc verifies the token: GitHub's signature, issuer, audience and
-//     lifetime (401)
-//  3. the token's claims name a job the policy gives a key to: this
+//  1. ghtoken.Serve, the front door the telemetry function shares: a
+//     bearer token that go-oidc verifies, by GitHub's signature, issuer,
+//     audience and lifetime (401)
+//  2. the token's claims name a job the policy gives a key to: this
 //     repository, main, a GitHub-hosted runner, and the workflow file and
 //     environment of one of the signing jobs (403)
-//  4. the route exists, and the key in the path is that job's key (404,
+//  3. the route exists, and the key in the path is that job's key (404,
 //     405, 403)
-//  5. the body, read only now and at most 1 KiB, is a SHA-256 digest (400)
-//  6. Key Manager signs it (502)
+//  4. the body, read only now and at most 1 KiB, is a SHA-256 digest (400)
+//  5. Key Manager signs it (502)
 //
-// Steps 1 to 3 read one header and nothing else; a request that fails them
+// Steps 1 and 2 read one header and nothing else; a request that fails them
 // never has its path or body looked at. The Key Manager client does not
-// exist until a request has passed step 5.
+// exist until a request has passed step 4.
 //
 // Scaleway runs it with handler "signer/Handle" and these variables:
 //
@@ -33,7 +33,7 @@
 //	              optional) where traces and logs of our own jobs' requests go
 //	              (signing-admin telemetry)
 //
-// Which requests become spans and exported logs: ServeHTTP, where it decides.
+// Which requests become spans and exported logs: serve, where it decides.
 package signer
 
 import (
@@ -67,10 +67,7 @@ import (
 	"github.com/kimsondrup/almalinux-patch/signing/internal/telemetry"
 )
 
-const (
-	maxTokenBytes = 16 << 10
-	maxBodyBytes  = 1 << 10
-)
+const maxBodyBytes = 1 << 10
 
 // SignFunc signs a SHA-256 digest with the Key Manager key keyID.
 type SignFunc func(ctx context.Context, keyID string, digest []byte) ([]byte, error)
@@ -78,13 +75,13 @@ type SignFunc func(ctx context.Context, keyID string, digest []byte) ([]byte, er
 // Server answers signing requests. Handle uses one configured from the
 // environment; tests build their own.
 type Server struct {
-	Verify  func(ctx context.Context, token string) (policy.Claims, error)
+	Verify  ghtoken.VerifyFunc
 	Policy  policy.Policy
 	KeyIDs  map[string]string // key name -> Key Manager key ID
 	Backend func() (SignFunc, error)
 	Version string
 	// Log writes to stdout only. Export (stdout and OTLP), Tracer and Flush
-	// are for the requests ServeHTTP exports, and may be nil.
+	// are for the requests serve exports, and may be nil.
 	Log    *slog.Logger
 	Export *slog.Logger
 	Tracer trace.Tracer
@@ -157,25 +154,19 @@ func keyIDs(p policy.Policy) map[string]string {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	arrived := time.Now()
 	cold := !s.served.Swap(true)
+	// 1
+	ghtoken.Serve(w, r, s.Verify, s.Log.With("signer.outcome", "rejected"),
+		func(w http.ResponseWriter, r *http.Request, claims policy.Claims) {
+			s.serve(w, r, claims, arrived, cold)
+		})
+}
 
-	// 1 and 2: nothing else is looked at until the token is verified.
-	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || raw == "" || len(raw) > maxTokenBytes {
-		s.Log.Warn("rejected a request without a bearer token", "signer.outcome", "rejected",
-			"http.response.status_code", http.StatusUnauthorized)
-		jsonreply.Write(w, http.StatusUnauthorized, signapi.Error{Error: "a GitHub Actions OIDC token is required"})
-		return
-	}
-	claims, err := s.Verify(ctx, raw)
-	if err != nil {
-		s.Log.Warn("rejected a request with an invalid token", "signer.outcome", "rejected", "error", err,
-			"http.response.status_code", http.StatusUnauthorized)
-		jsonreply.Write(w, http.StatusUnauthorized, signapi.Error{Error: "invalid token: " + err.Error()})
-		return
-	}
+// serve answers a request whose token is verified, from step 2 on. arrived
+// and cold are for its span.
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, claims policy.Claims, arrived time.Time, cold bool) {
+	ctx := r.Context()
 	verified := time.Now()
 	job := telemetry.JobAttributes(claims)
 	log := s.Log
@@ -210,7 +201,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	log = log.With(telemetry.LogArgs(job)...)
 	workflow := claims.WorkflowFile()
 
-	// 3
+	// 2
 	allowed, err := s.Policy.KeyFor(claims)
 	if err != nil {
 		outcome, reason = "denied", err.Error()
@@ -222,7 +213,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	span.SetAttributes(attribute.String("signer.key", allowed))
 	log = log.With("signer.key", allowed)
 
-	// 4
+	// 3
 	route := func(method, route string) {
 		span.SetName(method + " " + route)
 		span.SetAttributes(semconv.HTTPRoute(route))
@@ -259,7 +250,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 5
+	// 4
 	digest, err := readDigest(r.Body)
 	if err != nil {
 		outcome, reason = "bad request", err.Error()
@@ -271,7 +262,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	span.SetAttributes(attribute.String("signer.digest", hex.EncodeToString(digest)))
 	log = log.With("signer.digest", hex.EncodeToString(digest))
 
-	// 6
+	// 5
 	keyID := s.KeyIDs[allowed]
 	sign, err := s.Backend()
 	if keyID == "" && err == nil {

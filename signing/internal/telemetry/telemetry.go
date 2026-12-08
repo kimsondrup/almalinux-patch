@@ -7,7 +7,7 @@
 //
 // Callers choose what leaves the function: Local logs to stdout only,
 // Exported to stdout and OTLP. Which of the signer's requests are exported
-// is decided in its ServeHTTP.
+// is decided in its serve.
 package telemetry
 
 import (

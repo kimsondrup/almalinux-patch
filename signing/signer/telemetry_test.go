@@ -18,6 +18,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/kimsondrup/almalinux-patch/signing/internal/policy"
 )
 
 // telemetryFixture is a fixture whose server exports to buffers.
@@ -203,24 +205,56 @@ func TestKeyManagerSpan(t *testing.T) {
 }
 
 // TestColdStart checks that only an instance's first request is marked as
-// a cold start.
+// a cold start, also when that request was refused before it was traced.
 func TestColdStart(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		auths []string // the requests' Authorization headers, in order
+		want  []bool   // faas.coldstart of the traced ones
+	}{
+		{"two requests", []string{"Bearer build", "Bearer build"}, []bool{true, false}},
+		{"after a 401", []string{"", "Bearer build"}, []bool{false}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _, spans, _ := telemetryFixture(t)
+			for _, auth := range tt.auths {
+				req := httptest.NewRequest("GET", "http://signer/", nil)
+				if auth != "" {
+					req.Header.Set("Authorization", auth)
+				}
+				f.srv.ServeHTTP(httptest.NewRecorder(), req)
+			}
+			var cold []bool
+			for _, s := range spans.Ended() {
+				if s.SpanKind() == trace.SpanKindServer {
+					attrs := attribute.NewSet(s.Attributes()...)
+					v, _ := attrs.Value("faas.coldstart")
+					cold = append(cold, v.AsBool())
+				}
+			}
+			if !slices.Equal(cold, tt.want) {
+				t.Errorf("faas.coldstart of the traced requests: %v, want %v", cold, tt.want)
+			}
+		})
+	}
+}
+
+// TestVerifySpan checks that the verify span lasts as long as verifying
+// the token: the request's time is taken before the token is checked.
+func TestVerifySpan(t *testing.T) {
 	f, _, spans, _ := telemetryFixture(t)
-	for range 2 {
-		req := httptest.NewRequest("GET", "http://signer/", nil)
-		req.Header.Set("Authorization", "Bearer build")
-		f.srv.ServeHTTP(httptest.NewRecorder(), req)
+	const takes = 20 * time.Millisecond
+	verify := f.srv.Verify
+	f.srv.Verify = func(ctx context.Context, raw string) (policy.Claims, error) {
+		time.Sleep(takes)
+		return verify(ctx, raw)
 	}
-	var cold []bool
-	for _, s := range spans.Ended() {
-		if s.SpanKind() == trace.SpanKindServer {
-			attrs := attribute.NewSet(s.Attributes()...)
-			v, _ := attrs.Value("faas.coldstart")
-			cold = append(cold, v.AsBool())
-		}
-	}
-	if len(cold) != 2 || !cold[0] || cold[1] {
-		t.Errorf("faas.coldstart of two requests: %v, want [true false]", cold)
+	req := httptest.NewRequest("GET", "http://signer/", nil)
+	req.Header.Set("Authorization", "Bearer build")
+	f.srv.ServeHTTP(httptest.NewRecorder(), req)
+	s := spanNamed(t, spans, "verify token")
+	if d := s.EndTime().Sub(s.StartTime()); d < takes {
+		t.Errorf("verify span lasted %v, verifying took at least %v", d, takes)
 	}
 }
 

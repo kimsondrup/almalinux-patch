@@ -46,7 +46,7 @@ flowchart TD
 
 | Package | What |
 |---|---|
-| `internal/ghtoken` | Verifies GitHub Actions OIDC tokens (go-oidc, with GitHub's keys fetched from one fixed URL at most once a minute); requests one inside a job |
+| `internal/ghtoken` | Verifies GitHub Actions OIDC tokens (go-oidc, with GitHub's keys from one fixed URL); the front door of the signer and the telemetry function |
 | `internal/policy` | Which job may sign with which key; compiled into the signer |
 | `internal/kms` | Key Manager: sign a digest, read a public key |
 | `internal/signerclient` | Calls the signer from a job, with retries |
