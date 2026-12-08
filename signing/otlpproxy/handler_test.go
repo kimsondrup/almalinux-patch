@@ -104,8 +104,9 @@ func (b *tattleBody) Read(p []byte) (int, error) {
 	return b.r.Read(p)
 }
 
-// TestFailFast: the 401s show that every path is behind ghtoken.Serve,
-// which has the cases of the header in its own tests.
+// TestFailFast: the 401s show that every path answers before the owner is
+// checked; the cases of the header are in ghtoken's TestServe, as
+// ServeHTTP hands it to ghtoken.Serve.
 func TestFailFast(t *testing.T) {
 	for _, tt := range []struct {
 		name, endpoint, auth, method, path, contentType, encoding string

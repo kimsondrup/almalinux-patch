@@ -52,6 +52,9 @@ Only these can make the signer sign:
    holds the only one, on Scaleway, and it only deploys releases signed with
    the function release key, which in turn only `function-release.yml` on
    `main` can use.
+3. **GitHub's token signing keys.** A token is only as good as the key that
+   signed it: whoever holds one of GitHub's can make a token for any job. A
+   key GitHub withdraws stops verifying within five minutes.
 
 ## Who can do what
 
@@ -84,9 +87,10 @@ Only these can make the signer sign:
   check reads only what it needs. The Key Manager client is not even
   created before a request has passed every check.
 - **No outbound calls chosen by a request.** GitHub's keys come from one
-  fixed URL, which forged tokens cannot make the functions fetch more than
-  once a minute; there is no OIDC discovery, and `jku`/`x5u` headers and
-  distributed claims are ignored. The telemetry function's upstream URL and
+  fixed URL, which tokens cannot make the functions fetch more than once a
+  minute, besides one fetch each time the keys are replaced; there is no
+  OIDC discovery, and `jku`/`x5u` headers and distributed claims are
+  ignored. The telemetry function's upstream URL and
   headers come from its configuration only.
 - **Least privilege.** The signer's API key may only sign with this
   project's keys; the redeployer's may only manage this project's functions;

@@ -150,10 +150,11 @@ func jwksServer(t *testing.T, published *[]*rsa.PrivateKey, down *bool) (url str
 	return srv.URL, fetches
 }
 
-// TestOldKeysExpire checks that a key stops verifying tokens keyAge after
-// it was fetched: once GitHub no longer publishes it, and also when GitHub's
-// keys cannot be fetched then. A forged token just before cannot keep the
-// fresh keys from being fetched.
+// TestOldKeysExpire checks that a key stops verifying tokens once the key
+// set that fetched it is keyAge old: when GitHub no longer publishes it,
+// and also when GitHub's keys cannot be fetched then. A forged token just
+// before, which fetches the keys again, cannot keep the fresh ones from
+// being fetched.
 func TestOldKeysExpire(t *testing.T) {
 	old, _ := rsa.GenerateKey(rand.Reader, 2048)
 	current, _ := rsa.GenerateKey(rand.Reader, 2048)
@@ -214,6 +215,50 @@ func TestOldKeysExpire(t *testing.T) {
 				t.Errorf("%d fetches, want %d", *fetches, tt.fetches)
 			}
 		})
+	}
+}
+
+// TestOldSetCannotTakeTheNewFetch checks that a request still on the key
+// set that was just replaced cannot use up the new set's first fetch, which
+// would leave the new set refusing every token until the minute is over.
+// The steps are those of requests racing at the replacement, in the order
+// that loses: the replacement, by a token that fails before any fetch; the
+// fetch of a request that took the old set before it; then the first token
+// on the new set.
+func TestOldSetCannotTakeTheNewFetch(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	forger, _ := rsa.GenerateKey(rand.Reader, 2048)
+	published, down := []*rsa.PrivateKey{key}, false
+	url, fetches := jwksServer(t, &published, &down)
+	clock := now
+	ks := newKeySet(url, func() time.Time { return clock })
+	v := NewVerifier(Audience, ks, func() time.Time { return clock })
+	ctx := context.Background()
+	at := func(k *rsa.PrivateKey) string {
+		return token(t, k, jose.RS256, claims(func(c map[string]any) {
+			c["iat"], c["nbf"], c["exp"] = clock.Add(-time.Minute).Unix(), clock.Add(-time.Minute).Unix(), clock.Add(4*time.Minute).Unix()
+		}))
+	}
+
+	if _, err := v.Verify(ctx, at(key)); err != nil {
+		t.Fatalf("first token: %v", err)
+	}
+	old := ks.set
+	clock = now.Add(keyAge)
+	if _, err := ks.VerifySignature(ctx, "not.a.token"); err == nil {
+		t.Fatal("a malformed token verified")
+	}
+	if ks.set == old {
+		t.Fatal("the key set was not replaced; the test proves nothing")
+	}
+	if _, err := old.VerifySignature(ctx, at(forger)); err == nil {
+		t.Fatal("forged token accepted")
+	}
+	if _, err := v.Verify(ctx, at(key)); err != nil {
+		t.Errorf("the first token on the new key set: %v", err)
+	}
+	if *fetches != 3 {
+		t.Errorf("%d fetches, want 3: the first, the old set's, the new set's", *fetches)
 	}
 }
 

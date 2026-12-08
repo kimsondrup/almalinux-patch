@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,25 +28,24 @@ func (b tattleBody) Read([]byte) (int, error) {
 func TestServe(t *testing.T) {
 	ours := policy.Claims{Repository: "kimsondrup/almalinux-patch", RepositoryOwnerID: "8328984", RunID: "42"}
 	largest := strings.Repeat("a", maxTokenBytes)
-	const (
-		noToken = "a GitHub Actions OIDC token is required"
-		noLog   = "rejected a request without a bearer token"
-		badLog  = "rejected a request with an invalid token"
-	)
+	const noToken = "a GitHub Actions OIDC token is required"
+	// the log record, without its time
+	noLog := map[string]any{"level": "WARN", "msg": "rejected a request without a bearer token", "http.response.status_code": 401.0}
+	badLog := map[string]any{"level": "WARN", "msg": "rejected a request with an invalid token", "error": "oidc: malformed jwt", "http.response.status_code": 401.0}
 	for _, tt := range []struct {
 		name, auth string
 		verified   []string // the tokens verify was asked about
 		status     int
-		answer     string // the answer's error; "" when next answers
-		log        string // the one line logged; "" for none
+		answer     string         // the answer's error; "" when next answers
+		log        map[string]any // the one record logged; nil for none
 	}{
 		{"no header", "", nil, 401, noToken, noLog},
 		{"other scheme", "Basic dXNlcjpwYXNz", nil, 401, noToken, noLog},
 		{"empty bearer", "Bearer ", nil, 401, noToken, noLog},
 		{"token too large", "Bearer " + largest + "a", nil, 401, noToken, noLog},
 		{"invalid token", "Bearer forged", []string{"forged"}, 401, "invalid token: oidc: malformed jwt", badLog},
-		{"valid token", "Bearer good", []string{"good"}, 200, "", ""},
-		{"largest token", "Bearer " + largest, []string{largest}, 200, "", ""},
+		{"valid token", "Bearer good", []string{"good"}, 200, "", nil},
+		{"largest token", "Bearer " + largest, []string{largest}, 200, "", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var verified []string
@@ -88,19 +88,21 @@ func TestServe(t *testing.T) {
 					t.Errorf(`answer %s, want {"error": %q}`, rec.Body, tt.answer)
 				}
 			}
-			var lines []string
+			var records []map[string]any
 			for line := range strings.Lines(logs.String()) {
-				var l struct {
-					Msg    string
-					Status int `json:"http.response.status_code"`
+				var record map[string]any
+				if err := json.Unmarshal([]byte(line), &record); err != nil {
+					t.Fatalf("log line %q: %v", line, err)
 				}
-				if err := json.Unmarshal([]byte(line), &l); err != nil || l.Status != 401 {
-					t.Errorf("log line %s has no status 401", line)
-				}
-				lines = append(lines, l.Msg)
+				delete(record, "time")
+				records = append(records, record)
 			}
-			if tt.log == "" && len(lines) != 0 || tt.log != "" && (len(lines) != 1 || lines[0] != tt.log) {
-				t.Errorf("logged %q, want %q", lines, tt.log)
+			var want []map[string]any
+			if tt.log != nil {
+				want = []map[string]any{tt.log}
+			}
+			if !reflect.DeepEqual(records, want) {
+				t.Errorf("logged %v, want %v", records, want)
 			}
 		})
 	}

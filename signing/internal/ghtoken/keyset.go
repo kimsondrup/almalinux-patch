@@ -11,35 +11,25 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 )
 
-// keyAge is how long keys fetched from GitHub verify tokens, so a key
+// keyAge is the longest keys fetched from GitHub verify tokens, so a key
 // GitHub withdraws (one that leaked, say) stops verifying at most keyAge
 // later.
 const keyAge = 5 * time.Minute
 
-// newKeySet returns GitHub's token signing keys at url, through go-oidc's
-// RemoteKeySet. It only ever fetches that URL. But RemoteKeySet fetches it
-// again for every token that does not verify with the keys it has, so on
-// its own each forged token would make the function call out. Its HTTP
-// client therefore lets through one request to url per minute and nothing
-// else (a redirect is another request, and refused). In between, a forged
-// token fails at once.
+// newKeySet returns GitHub's token signing keys at url (see keySet).
 func newKeySet(url string, now func() time.Time) *keySet {
-	limit := &onlyURL{url: url, every: time.Minute, now: now, next: http.DefaultTransport}
-	client := &http.Client{Timeout: 10 * time.Second, Transport: limit}
-	return &keySet{ctx: oidc.ClientContext(context.Background(), client), url: url, limit: limit, now: now}
+	return &keySet{url: url, now: now}
 }
 
-// keySet replaces its RemoteKeySet, keys and all, once that is keyAge old:
-// RemoteKeySet itself keeps every key it has fetched for as long as it
-// lives. The new one fetches GitHub's keys for the next token, and if that
-// fetch fails it has no keys and refuses every token until a fetch
-// succeeds. So no key verifies a token more than keyAge after it was
+// keySet replaces its go-oidc RemoteKeySet, keys and all, once that is
+// keyAge old: RemoteKeySet itself keeps every key it has fetched for as
+// long as it lives. The new one fetches GitHub's keys for the next token,
+// and if that fetch fails it has no keys and refuses every token until a
+// fetch succeeds. So no key verifies a token more than keyAge after it was
 // fetched.
 type keySet struct {
-	ctx   context.Context // carries the HTTP client
-	url   string
-	limit *onlyURL
-	now   func() time.Time
+	url string
+	now func() time.Time
 
 	mu   sync.Mutex
 	set  *oidc.RemoteKeySet
@@ -49,15 +39,30 @@ type keySet struct {
 func (k *keySet) VerifySignature(ctx context.Context, jwt string) ([]byte, error) {
 	k.mu.Lock()
 	if k.set == nil || k.now().Sub(k.made) >= keyAge {
-		k.set = oidc.NewRemoteKeySet(k.ctx, k.url)
+		k.set = remoteKeySet(k.url, k.now)
 		k.made = k.now()
-		// A forged token may have used this minute's fetch: without this
-		// the new set would refuse every token until the minute is over.
-		k.limit.allowNext()
 	}
 	set := k.set
 	k.mu.Unlock()
 	return set.VerifySignature(ctx, jwt)
+}
+
+// remoteKeySet returns a RemoteKeySet for url with an HTTP client of its
+// own. RemoteKeySet fetches url again for every token that does not verify
+// with the keys it has, so on its own each forged token would make the
+// function call out; the client lets through one request to url per minute
+// and nothing else (a redirect is another request, and refused). In
+// between, a forged token fails at once. The client is the set's own so
+// that a request still on the set keySet replaced cannot use up the new
+// set's first fetch, which would leave it refusing every token until the
+// minute is over. A flood of forged tokens thus makes the function fetch
+// at most once a minute, and once more each time the keys are replaced.
+func remoteKeySet(url string, now func() time.Time) *oidc.RemoteKeySet {
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &onlyURL{url: url, every: time.Minute, now: now, next: http.DefaultTransport},
+	}
+	return oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), url)
 }
 
 // onlyURL lets GET url through at most once per every.
@@ -83,11 +88,4 @@ func (o *onlyURL) RoundTrip(req *http.Request) (*http.Response, error) {
 	o.last = o.now()
 	o.mu.Unlock()
 	return o.next.RoundTrip(req)
-}
-
-// allowNext lets the next request through, however soon it comes.
-func (o *onlyURL) allowNext() {
-	o.mu.Lock()
-	o.last = time.Time{}
-	o.mu.Unlock()
 }

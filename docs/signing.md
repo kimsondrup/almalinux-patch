@@ -108,12 +108,17 @@ are ignored.
 
 - **Forged tokens:** a token that does not verify with the keys at hand
   makes the signer fetch GitHub's keys again, at most once a minute, so a
-  flood of forged tokens cannot make it call out more often than that.
+  flood of forged tokens cannot make it call out more often than that,
+  besides the fetch each time the keys are replaced.
 - **Withdrawn keys:** keys verify tokens for at most five minutes after
-  they are fetched, and the next token after that fetches them afresh. A key GitHub
-  withdraws, one that leaked say, stops verifying within five minutes. If
-  GitHub's keys cannot be fetched then, every token is refused until they
-  can.
+  they are fetched ([keyAge](../signing/internal/ghtoken/keyset.go)), and
+  the next token after that fetches them afresh. A key GitHub withdraws,
+  one that leaked say, stops verifying within five minutes.
+- **GitHub's keys out of reach:** if the fetch that replaces the keys
+  fails, every token gets 401 "invalid token" until a fetch succeeds. A
+  fetch is tried at most once a minute, so this lasts up to a minute after
+  GitHub answers again, and a signing job asking then fails: the signer
+  client retries only server errors.
 
 What the signer logs to stdout (Cockpit), in
 [handler.go](../signing/signer/handler.go) and, for the 401s,

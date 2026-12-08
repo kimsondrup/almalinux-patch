@@ -98,9 +98,10 @@ func body(d []byte) string {
 }
 
 func TestFailFast(t *testing.T) {
-	// None of these may read the body or create the Key Manager client. The
-	// 401s show that every route is behind ghtoken.Serve, which has the
-	// cases of the header in its own tests.
+	// None of these may read the body or create the Key Manager client.
+	// The 401s show that every route answers before the policy is asked;
+	// the cases of the header are in ghtoken's TestServe, as ServeHTTP
+	// hands it to ghtoken.Serve.
 	for _, tt := range []struct {
 		name, auth, method, path string
 		status                   int
@@ -139,6 +140,37 @@ func TestFailFast(t *testing.T) {
 			}
 			if f.backendCalls != 0 {
 				t.Error("the Key Manager backend was created")
+			}
+		})
+	}
+}
+
+// TestRejectionLog checks the line a 401 logs: Serve's, with the signer's
+// outcome.
+func TestRejectionLog(t *testing.T) {
+	for _, tt := range []struct {
+		name, auth string
+		want       map[string]any // the record, without its time
+	}{
+		{"no header", "", map[string]any{"level": "WARN", "msg": "rejected a request without a bearer token",
+			"signer.outcome": "rejected", "http.response.status_code": 401.0}},
+		{"invalid token", "Bearer forged", map[string]any{"level": "WARN", "msg": "rejected a request with an invalid token",
+			"signer.outcome": "rejected", "error": "oidc: malformed jwt", "http.response.status_code": 401.0}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			req := httptest.NewRequest("POST", "http://signer/sign/module", strings.NewReader(body(digest)))
+			if tt.auth != "" {
+				req.Header.Set("Authorization", tt.auth)
+			}
+			f.srv.ServeHTTP(httptest.NewRecorder(), req)
+			var got map[string]any
+			if err := json.Unmarshal(f.logs.Bytes(), &got); err != nil {
+				t.Fatalf("log %q: %v", f.logs.String(), err)
+			}
+			delete(got, "time")
+			if !maps.EqualFunc(got, tt.want, func(a, b any) bool { return a == b }) {
+				t.Errorf("logged %v, want %v", got, tt.want)
 			}
 		})
 	}
