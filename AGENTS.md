@@ -68,8 +68,9 @@ Breaking one of these fails silently or opens a way to a signature.
   functions only through `signing-admin telemetry` on standard input, and is
   never written to a file, a log or output.
 - **The functions fail fast.** A request's token is verified before its path
-  or body is read, and a new route goes after that check. Nothing a request
-  carries chooses a URL the function calls.
+  or body is read ([ghtoken.Serve](signing/internal/ghtoken/serve.go), the
+  front door of every function a job calls), and a new route goes after
+  that check. Nothing a request carries chooses a URL the function calls.
 - **`signing/go.mod`'s `go` directive is `1.N.0`, with no `toolchain` line.**
   It picks the Scaleway runtime ([internal/bundle](signing/internal/bundle/bundle.go))
   and the Go every workflow sets up ([.github/actions/go](.github/actions/go/action.yml));

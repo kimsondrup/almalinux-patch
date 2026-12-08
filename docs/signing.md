@@ -97,16 +97,27 @@ The checks up to the policy read one header and nothing else: the path and
 body of a request they refuse are never looked at, and the Key Manager client
 does not exist until a request has passed the body check.
 
-The token check uses [go-oidc](https://github.com/coreos/go-oidc). GitHub's
-public keys come from one fixed URL,
-`https://token.actions.githubusercontent.com/.well-known/jwks`, and its HTTP
-client lets only that URL through, at most once a minute. Nothing in a token
-chooses a URL: there is no discovery, and `jku`/`x5u` headers and
-distributed claims are ignored. A forged token cannot make the signer call
-out, and a flood of them cannot make it fetch more than once a minute.
+The first two checks are
+[ghtoken.Serve](../signing/internal/ghtoken/serve.go), the front door the
+signer shares with the telemetry function. Its token check uses
+[go-oidc](https://github.com/coreos/go-oidc). GitHub's public keys come from
+one fixed URL, `https://token.actions.githubusercontent.com/.well-known/jwks`,
+and its HTTP client lets only that URL through. Nothing in a token chooses a
+URL: there is no discovery, and `jku`/`x5u` headers and distributed claims
+are ignored.
+
+- **Forged tokens:** a token that does not verify with the keys at hand
+  makes the signer fetch GitHub's keys again, at most once a minute, so a
+  flood of forged tokens cannot make it call out more often than that.
+- **Withdrawn keys:** keys verify tokens for at most five minutes after
+  they are fetched, and the next token after that fetches them afresh. A key GitHub
+  withdraws, one that leaked say, stops verifying within five minutes. If
+  GitHub's keys cannot be fetched then, every token is refused until they
+  can.
 
 What the signer logs to stdout (Cockpit), in
-[ServeHTTP](../signing/signer/handler.go):
+[handler.go](../signing/signer/handler.go) and, for the 401s,
+[ghtoken.Serve](../signing/internal/ghtoken/serve.go):
 
 - a 401 with its reason but no claims, since the token is not trusted
 - once the token is verified, a refusal (403, 400) or a failure (500, 502)
@@ -194,7 +205,7 @@ enrolls that throwaway certificate. Signing works the same way, only the
 |---|---|
 | [signing/signer](../signing/signer/) | The signer function |
 | [signing/internal/policy](../signing/internal/policy/) | Who may sign with which key |
-| [signing/internal/ghtoken](../signing/internal/ghtoken/) | Token verification, with GitHub's keys fetched from one fixed URL at most once a minute; asking the runtime for a token |
+| [signing/internal/ghtoken](../signing/internal/ghtoken/) | Token verification, with GitHub's keys from one fixed URL; the front door of the signer and the telemetry function |
 | [signing/internal/kms](../signing/internal/kms/) | Key Manager calls |
 | [signing/internal/signerclient](../signing/internal/signerclient/), [remotekey](../signing/internal/remotekey/) | The job side: calling the signer, `crypto.Signer` |
 | [signing/internal/modsign](../signing/internal/modsign/), [pgp](../signing/internal/pgp/) | Module signatures and the certificate; OpenPGP keys and signatures |

@@ -11,14 +11,14 @@
 // Every request is checked in this order and fails at the first problem:
 //
 //  1. telemetry is configured (503)
-//  2. the Authorization header holds a token of sane size (401)
-//  3. go-oidc verifies the token: GitHub's signature, issuer, audience and
+//  2. ghtoken.Serve, the front door the signer shares: a bearer token that
+//     go-oidc verifies, by GitHub's signature, issuer, audience and
 //     lifetime (401)
-//  4. the token's repository_owner_id is the policy's owner: any repository,
+//  3. the token's repository_owner_id is the policy's owner: any repository,
 //     branch, workflow or event of that account (403)
-//  5. the path is one of the two above (404), the method POST (405), and the
+//  4. the path is one of the two above (404), the method POST (405), and the
 //     content type and encoding are OTLP's (415)
-//  6. the body, read only now, is at most 4 MiB (413)
+//  5. the body, read only now, is at most 4 MiB (413)
 //
 // Then the body goes to the configured endpoint plus the path. The request
 // sent there is built here: its URL is fixed by the configuration, and its
@@ -26,7 +26,7 @@
 // (the credentials) and a user agent. Nothing a job sends chooses where it
 // goes or what else is sent. The endpoint's status and body come back.
 //
-// Steps 1 to 4 are logged to stdout only. Past them, the request comes from
+// Steps 1 to 3 are logged to stdout only. Past them, the request comes from
 // one of our jobs, and refusals and failures are also exported, since they
 // most likely mean a mistake of ours.
 //
@@ -66,7 +66,6 @@ import (
 )
 
 const (
-	maxTokenBytes = 16 << 10
 	// MaxBodyBytes bounds one request's body, as sent (compressed or not).
 	MaxBodyBytes = 4 << 20
 	userAgent    = "kmod-cachefiles-telemetry"
@@ -80,7 +79,7 @@ var contentTypes = []string{"application/x-protobuf", "application/json"}
 // Server forwards OTLP requests of the owner's jobs. Handle uses one
 // configured from the environment; tests build their own with NewServer.
 type Server struct {
-	verify  func(ctx context.Context, token string) (policy.Claims, error)
+	verify  ghtoken.VerifyFunc
 	ownerID string
 	targets map[string]*url.URL // path -> upstream URL; nil when off
 	headers http.Header
@@ -92,7 +91,7 @@ type Server struct {
 
 // Config is what NewServer needs.
 type Config struct {
-	Verify func(ctx context.Context, token string) (policy.Claims, error)
+	Verify ghtoken.VerifyFunc
 	// OwnerID is the repository_owner_id a token must carry.
 	OwnerID string
 	// Endpoint and Headers are OTEL_EXPORTER_OTLP_ENDPOINT and
@@ -213,7 +212,7 @@ func fromEnv() *Server {
 
 type ctxKey struct{}
 
-// request is what ServeHTTP hands to the proxy's callbacks.
+// request is what serve hands to the proxy's callbacks.
 type request struct {
 	path     string
 	workflow string // the job's workflow file and repository, for the log
@@ -222,29 +221,20 @@ type request struct {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
 	// 1
 	if s.targets == nil {
 		reply(w, http.StatusServiceUnavailable, "telemetry is off")
 		return
 	}
+	// 2
+	ghtoken.Serve(w, r, s.verify, s.log, s.serve)
+}
 
-	// 2 and 3: nothing else is looked at until the token is verified.
-	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || raw == "" || len(raw) > maxTokenBytes {
-		s.log.Warn("rejected a request without a bearer token", "http.response.status_code", http.StatusUnauthorized)
-		reply(w, http.StatusUnauthorized, "a GitHub Actions OIDC token is required")
-		return
-	}
-	claims, err := s.verify(ctx, raw)
-	if err != nil {
-		s.log.Warn("rejected a request with an invalid token", "error", err, "http.response.status_code", http.StatusUnauthorized)
-		reply(w, http.StatusUnauthorized, "invalid token: "+err.Error())
-		return
-	}
+// serve forwards a request whose token is verified, from step 3 on.
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, claims policy.Claims) {
+	ctx := r.Context()
 
-	// 4
+	// 3
 	if claims.RepositoryOwnerID != s.ownerID {
 		s.log.Warn("rejected telemetry from "+claims.Repository+", which is not this repository owner's",
 			"github.repository", claims.Repository, "github.repository_owner_id", claims.RepositoryOwnerID,
@@ -263,7 +253,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.flushNow(ctx, w)
 	}
 
-	// 5
+	// 4
 	if _, ok := s.targets[r.URL.Path]; !ok {
 		refuse(http.StatusNotFound, "unknown path; use POST "+strings.Join(Paths, " or "))
 		return
@@ -282,7 +272,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 6
+	// 5
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -311,7 +301,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // configured headers and the content type and encoding of the job's
 // request.
 func (s *Server) rewrite(pr *httputil.ProxyRequest) {
-	target := s.targets[pr.In.URL.Path] // ServeHTTP checked it
+	target := s.targets[pr.In.URL.Path] // serve checked it
 	u := *target
 	pr.Out.URL = &u
 	pr.Out.Host = ""

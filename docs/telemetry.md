@@ -68,8 +68,8 @@ The jobs send to the telemetry function at `TELEMETRY_URL`
 like the signer:
 
 1. Telemetry is configured, else 503.
-2. A bearer token of at most 16 KiB, verified like the signer's (GitHub's
-   keys from one fixed URL, at most one fetch a minute), else 401.
+2. A bearer token of at most 16 KiB that verifies, else 401: the front
+   door the signer has too ([signing.md](signing.md#how-the-signer-handles-a-request)).
 3. The token's `repository_owner_id` is this repository's owner: any of
    the owner's repositories, branches, workflows and events, else 403.
 4. `POST /v1/traces` or `/v1/logs`, `Content-Type`

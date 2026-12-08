@@ -130,6 +130,93 @@ func TestKeySetFetchesRarely(t *testing.T) {
 	}
 }
 
+// jwksServer serves the public halves of *published as GitHub's key set,
+// or 503 while *down, and counts the requests.
+func jwksServer(t *testing.T, published *[]*rsa.PrivateKey, down *bool) (url string, fetches *int) {
+	fetches = new(int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*fetches++
+		if *down {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var set jose.JSONWebKeySet
+		for _, k := range *published {
+			set.Keys = append(set.Keys, jose.JSONWebKey{Key: &k.PublicKey, Algorithm: "RS256", Use: "sig"})
+		}
+		_ = json.NewEncoder(w).Encode(set)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, fetches
+}
+
+// TestOldKeysExpire checks that a key stops verifying tokens keyAge after
+// it was fetched: once GitHub no longer publishes it, and also when GitHub's
+// keys cannot be fetched then. A forged token just before cannot keep the
+// fresh keys from being fetched.
+func TestOldKeysExpire(t *testing.T) {
+	old, _ := rsa.GenerateKey(rand.Reader, 2048)
+	current, _ := rsa.GenerateKey(rand.Reader, 2048)
+	forger, _ := rsa.GenerateKey(rand.Reader, 2048)
+	ctx := context.Background()
+
+	for _, tt := range []struct {
+		name string
+		// before keyAge is up, GitHub's key set becomes this, or goes down
+		then []*rsa.PrivateKey
+		down bool
+		// a forged token arrives half a minute before keyAge is up
+		forged bool
+		// at keyAge: whether a token of old and one of current verify, and
+		// the fetches by then
+		oldOK, currentOK bool
+		fetches          int
+	}{
+		{"withdrawn", []*rsa.PrivateKey{current}, false, false, false, true, 2},
+		{"key set down", nil, true, false, false, false, 2},
+		{"still published, forged token before", []*rsa.PrivateKey{old}, false, true, true, false, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			published, down := []*rsa.PrivateKey{old}, false
+			url, fetches := jwksServer(t, &published, &down)
+			clock := now
+			v := NewVerifier(Audience, newKeySet(url, func() time.Time { return clock }), func() time.Time { return clock })
+			verify := func(k *rsa.PrivateKey) error {
+				_, err := v.Verify(ctx, token(t, k, jose.RS256, claims(func(c map[string]any) {
+					c["iat"], c["nbf"], c["exp"] = clock.Add(-time.Minute).Unix(), clock.Add(-time.Minute).Unix(), clock.Add(4*time.Minute).Unix()
+				})))
+				return err
+			}
+
+			if err := verify(old); err != nil {
+				t.Fatalf("first token: %v", err)
+			}
+			published, down = tt.then, tt.down
+			if tt.forged {
+				clock = now.Add(keyAge - 30*time.Second)
+				if verify(forger) == nil {
+					t.Fatal("forged token accepted")
+				}
+			}
+			clock = now.Add(keyAge - time.Second)
+			if err := verify(old); err != nil {
+				t.Fatalf("a second before keyAge: %v; the key is to be trusted until then", err)
+			}
+
+			clock = now.Add(keyAge)
+			if err := verify(old); (err == nil) != tt.oldOK {
+				t.Errorf("at keyAge, a token of the old key: err = %v, want verified %v", err, tt.oldOK)
+			}
+			if err := verify(current); (err == nil) != tt.currentOK {
+				t.Errorf("at keyAge, a token of the current key: err = %v, want verified %v", err, tt.currentOK)
+			}
+			if *fetches != tt.fetches {
+				t.Errorf("%d fetches, want %d", *fetches, tt.fetches)
+			}
+		})
+	}
+}
+
 // TestTokenChoosesNoURL sends tokens that point at another server in every
 // way a JWT can: the jku and x5u headers, the issuer, distributed claims and
 // a jwks_uri claim. None may make the verifier contact that server, whether

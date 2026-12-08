@@ -58,6 +58,7 @@ Only these can make the signer sign:
 | Actor or foothold | Can they get a signature? | Why |
 |---|---|---|
 | Anyone on the internet | No | No valid token: 401 before the path or body is read. |
+| Whoever holds a leaked GitHub token signing key | Yes, until GitHub withdraws it | Tokens are only as good as GitHub's keys. A key verifies tokens for at most five minutes after the signer fetched it, so a withdrawn one stops verifying within five minutes; if GitHub's keys cannot be fetched then, every token is refused. |
 | A forged or replayed token | No | RS256 signature by GitHub's keys, issuer, audience `kmod-cachefiles-signer` and expiry are checked. A token from another audience (cloud providers, PyPI, the telemetry function) is refused. |
 | A pull request, also from a fork | No | Its token, if any, has a `refs/pull/...` ref and a `pull_request` event: 403. Pull requests sign with throwaway keys. |
 | A branch other than `main` | No | `ref` must be `refs/heads/main`. |
@@ -78,13 +79,15 @@ Only these can make the signer sign:
 ## How the functions protect themselves
 
 - **Fail fast.** The token is checked before anything else in the request
-  is read, and each later check reads only what it needs. The Key Manager
-  client is not even created before a request has passed every check.
+  is read, by the front door both public functions share
+  ([ghtoken.Serve](../signing/internal/ghtoken/serve.go)), and each later
+  check reads only what it needs. The Key Manager client is not even
+  created before a request has passed every check.
 - **No outbound calls chosen by a request.** GitHub's keys come from one
-  fixed URL, fetched at most once a minute whatever the tokens say; there is
-  no OIDC discovery, and `jku`/`x5u` headers and distributed claims are
-  ignored. The telemetry function's upstream URL and headers come from its
-  configuration only.
+  fixed URL, which forged tokens cannot make the functions fetch more than
+  once a minute; there is no OIDC discovery, and `jku`/`x5u` headers and
+  distributed claims are ignored. The telemetry function's upstream URL and
+  headers come from its configuration only.
 - **Least privilege.** The signer's API key may only sign with this
   project's keys; the redeployer's may only manage this project's functions;
   the telemetry function has none.

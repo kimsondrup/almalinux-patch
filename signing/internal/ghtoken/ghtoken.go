@@ -1,5 +1,5 @@
-// Package ghtoken checks GitHub Actions OIDC tokens with go-oidc, and asks
-// GitHub for one inside a workflow job.
+// Package ghtoken checks GitHub Actions OIDC tokens with go-oidc (Verifier)
+// and is the front door of the functions that take them (Serve).
 package ghtoken
 
 import (
@@ -31,8 +31,8 @@ type Verifier struct {
 }
 
 // NewVerifier returns a Verifier for tokens with the given audience. A nil
-// keySet means GitHub's keys, fetched from JWKSURL at most once a minute
-// (see newKeySet); tests pass an oidc.StaticKeySet.
+// keySet means GitHub's keys, fetched from JWKSURL (see newKeySet); tests
+// pass an oidc.StaticKeySet.
 //
 // go-oidc checks, in this order: the token is compact JWS with exactly one
 // RS256 signature; the signature verifies with one of the keys; and only

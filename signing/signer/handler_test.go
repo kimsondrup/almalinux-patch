@@ -98,16 +98,15 @@ func body(d []byte) string {
 }
 
 func TestFailFast(t *testing.T) {
-	// None of these may read the body or create the Key Manager client.
+	// None of these may read the body or create the Key Manager client. The
+	// 401s show that every route is behind ghtoken.Serve, which has the
+	// cases of the header in its own tests.
 	for _, tt := range []struct {
 		name, auth, method, path string
 		status                   int
 		reason                   string // in the answer's error
 	}{
 		{"no header", "", "POST", "/sign/module", 401, "OIDC token is required"},
-		{"not bearer", "Basic dXNlcjpwYXNz", "POST", "/sign/module", 401, "OIDC token is required"},
-		{"empty bearer", "Bearer ", "POST", "/sign/module", 401, "OIDC token is required"},
-		{"huge token", "Bearer " + strings.Repeat("a", maxTokenBytes+1), "POST", "/sign/module", 401, "OIDC token is required"},
 		{"invalid token", "Bearer forged", "POST", "/sign/module", 401, "invalid token"},
 		{"invalid token, unknown path", "Bearer forged", "DELETE", "/../../etc", 401, "invalid token"},
 		{"invalid token, version", "Bearer forged", "GET", "/", 401, "invalid token"},
