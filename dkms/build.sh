@@ -27,15 +27,21 @@
 set -euo pipefail
 shopt -s inherit_errexit nullglob extglob
 
+# The paths this deletes under, and what they are made of, are readonly once
+# set, so they cannot be pointed elsewhere: an assignment to one stops the
+# script, and a function's local of the same name is refused. Not arch,
+# which cachefiles-source.sh's alma_cachefiles takes as a local.
 here=$(cd "$(dirname "$0")" && pwd)
+readonly here
 # shellcheck source=../scripts/cachefiles-source.sh
 source "$here/cachefiles-source.sh"
 
 [[ $# -eq 3 ]] || die "usage: $0 <kernel> <kernel build directory> <dkms tree>"
-kernel=$1 kdir=$2 dkms_tree=$3
+readonly kernel=$1 kdir=$2 dkms_tree=$3
 arch=${kernel##*.}
-kver=${kernel%.*}
+readonly kver=${kernel%.*}
 minor=$(alma_minor "$kver")
+readonly minor
 
 # Its module would sit beside ours in extra/, and depmod would pick one.
 if rpm -q "kmod-cachefiles-$kernel" >/dev/null; then
@@ -53,19 +59,19 @@ alma=(/lib/modules/"$kernel"/kernel/fs/cachefiles/$ko "$dkms_tree/cachefiles/ori
 # The source RPM and the linux tarball in it are large: not in /tmp, which
 # may be in memory.
 work=$(mktemp -d -p /var/tmp cachefiles-dkms.XXXXXX)
-trap 'rm -rf "$work"' EXIT
+readonly work
+trap 'rm -rf "${work:?}"' EXIT
 
 # A kept source is fs/cachefiles and COPYING as alma_cachefiles writes them.
 # A change to what it holds is a new format: the sources kept in another go.
-cache_format=1
-cache_root=/var/cache/cachefiles-dkms
-cache=$cache_root/$cache_format/$kernel
+readonly cache_format=1 cache_root=/var/cache/cachefiles-dkms
+readonly cache=$cache_root/$cache_format/$kernel
 from_cache=
 if [[ -d $cache ]] && cp -a "$cache" "$work/tree"; then
   from_cache=1
   log "AlmaLinux's fs/cachefiles of $kver from $cache, which an earlier build kept"
 else
-  rm -rf "$work/tree" # what a copy that failed left
+  rm -rf "${work:?}/tree" # what a copy that failed left
 
   # --- 1. the kernel's source RPM --------------------------------------------
   # Kernels excluded from upgrades (exclude= in dnf.conf) are excluded from
@@ -87,8 +93,9 @@ else
 
   # --- 2. fs/cachefiles as AlmaLinux built it --------------------------------
   alma_cachefiles "$work/srpm" "$arch" "$work/tree"
-  rm -rf "$work/srpm"
+  rm -rf "${work:?}/srpm"
 fi
+readonly from_cache
 
 # --- 3. the source of the kernel's own module? ---------------------------------
 # A kept source that fails the comparison goes; any other failure leaves it.
@@ -98,16 +105,16 @@ prove_alma_source "$work/tree" "$kdir" "${alma[0]}" ${from_cache:+"$cache"}
 drop_other_sources() {
   local d
   for d in "$cache_root"/*/; do
-    [[ ${d%/} == "$cache_root/$cache_format" ]] || rm -rf "$d"
+    [[ ${d%/} == "$cache_root/$cache_format" ]] || rm -rf "${d:?}"
   done
   for d in "$cache_root/$cache_format"/*/; do
     d=${d%/}
-    [[ -d /lib/modules/${d##*/}/kernel ]] || rm -rf "$d"
+    [[ -d /lib/modules/${d##*/}/kernel ]] || rm -rf "${d:?}"
   done
 }
 # This kernel's is replaced whole, so a build that stops halfway leaves none.
 keep_source() {
-  mkdir -p "$cache_root/$cache_format" && rm -rf "$cache.new" &&
+  mkdir -p "$cache_root/$cache_format" && rm -rf "${cache:?}.new" &&
     cp -a "$work/tree" "$cache.new" && mv -T "$cache.new" "$cache"
 }
 drop_other_sources || log "Could not remove all the sources kept in $cache_root for other kernels"
@@ -125,7 +132,7 @@ patches=("$here/$pdir"/*.patch)
 [[ ${#patches[@]} -gt 0 ]] || die "no patches in $pdir"
 log "Patches from $pdir"
 apply_patches "$work/tree" "${patches[@]}"
-rm -rf "$here/fs"
+rm -rf "${here:?}/fs"
 mkdir "$here/fs"
 cp -a "$work/tree/fs/cachefiles" "$here/fs/"
 make -C "$kdir" M="$here/fs/cachefiles" modules
