@@ -111,6 +111,26 @@ Only these can make the signer sign:
 | The VM boots the module with Secure Boot | A module the kernel would refuse |
 | dnf's `gpgcheck` and `repo_gpgcheck` | Changed packages or repodata on Pages |
 
+## The dkms package
+
+A machine with [cachefiles-dkms](patch-and-packages.md#the-dkms-package) runs
+no module of ours. It trusts:
+
+- **The package**, signed like every package here: the patches, and the
+  scripts that dkms runs as root for each new kernel. To trust no package of
+  ours, read them and build the package from a clone
+  ([scripts/build-dkms.sh](../scripts/build-dkms.sh)).
+- **AlmaLinux**, whose signature on each kernel source RPM
+  [build.sh](../dkms/build.sh) checks against AlmaLinux's keys alone. The
+  `srcversion` comparison after it checks the reconstruction, not the source:
+  `srcversion` is an MD4 sum, so it catches a mistake, not a forgery.
+- **dkms and its key**, from EPEL. dkms signs the module with
+  `/var/lib/dkms/mok.key`, which it creates unencrypted and readable by root,
+  and the MOK the user enrolls trusts it. Whoever is root on the machine can
+  then sign any module the kernel loads, which Secure Boot's lockdown
+  otherwise denies root; with the binary packages, the module key never
+  leaves Key Manager.
+
 ## Accepted risks
 
 - **Anyone who can merge to `main` can sign.** The ruleset requires a pull

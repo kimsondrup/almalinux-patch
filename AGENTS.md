@@ -12,7 +12,7 @@ the document for the part you change. This file is only how to work here.
 | asked for | run | why |
 |---|---|---|
 | "the Go tests", "the unit tests" | the `go` job's commands, below | the unit tests plus the checks that cost nothing beside them |
-| "run the tests", "is this done" | the `go` job's commands, the hygiene checks, `shellcheck scripts/*.sh` and `actionlint`; the el9 specs too when `kmod-sign` or `internal/modsign`/`internal/pgp` changed | what the `checks` workflow requires for merging |
+| "run the tests", "is this done" | the `go` job's commands, the hygiene checks, `shellcheck scripts/*.sh dkms/*.sh` and `actionlint`; the el9 specs too when `kmod-sign` or `internal/modsign`/`internal/pgp` changed; the dkms specs too when `dkms/`, `scripts/cachefiles-source.sh`, `scripts/build-dkms.sh`, `rpm/cachefiles-dkms.spec` or `test/dkms` changed | what the `checks` workflow requires for merging; the dkms specs run in `build.yml` |
 | a build, "does the pipeline work" | `scripts/act.sh` | **only when asked for by name**: it downloads and builds kernels |
 | the Secure Boot VM test | `scripts/vm-test.sh` | **only when asked for by name**: it boots a VM (slowly without KVM) and needs a built package and the compiled VM specs |
 
@@ -25,6 +25,7 @@ go vet ./...
 go test ./...
 (cd test/el9 && go mod tidy -diff && go vet -tags el9 ./...)
 (cd ../test/vm && test -z "$(gofmt -l .)" && go mod tidy -diff && go vet -tags vm ./...)
+(cd ../test/dkms && test -z "$(gofmt -l .)" && go mod tidy -diff && go vet -tags dkms ./...)
 ```
 
 The hygiene checks, from `test/hygiene/`: the same four commands as the
@@ -32,12 +33,14 @@ first four above.
 
 The el9 specs install packages and import keys, so they run only on
 AlmaLinux 9 as root: compiled outside, run in a container, as
-[docs/testing.md](docs/testing.md#running-it-locally) shows.
+[docs/testing.md](docs/testing.md#running-it-locally) shows. So do the
+dkms specs, which also install a kernel and download its source RPM.
 
 Whatever you ran, **name the checks that did NOT run**: "tests pass" is not a
-true sentence when the el9 specs, the hygiene checks, shellcheck or actionlint
-were skipped. If a command named here is missing, say so rather than
-substituting one, and never report a check as run when it was not.
+true sentence when the el9 specs, the dkms specs, the hygiene checks,
+shellcheck or actionlint were skipped. If a command named here is missing,
+say so rather than substituting one, and never report a check as run when
+it was not.
 
 ## Ask first
 
@@ -98,8 +101,8 @@ Breaking one of these fails silently or opens a way to a signature.
   `go vet` with its tag compiles it, so it cannot rot unnoticed. One check is
   shell, as a step of the script that holds it: `build-rpm.sh`'s install test
   (modprobe against the installed package). It is the exception, not a
-  pattern: the VM specs (`test/vm`) are Go, and `scripts/vm-guest.sh` only
-  sets the VM up and runs them.
+  pattern: the VM specs (`test/vm`) and the dkms specs (`test/dkms`) are Go,
+  and `scripts/vm-guest.sh` only sets the VM up and runs them.
 - **A test that cannot fail is not evidence.** Break the code, watch the test
   fail for the stated reason, restore with an inverse edit (never
   `git checkout -- <file>`), and never commit the mutation. Never weaken a

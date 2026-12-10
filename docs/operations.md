@@ -87,7 +87,9 @@ flowchart TD
 Replace the file in `patches/` (they are applied in name order), and the
 backport in each `patches/<dist tag>/`, open a pull request, merge it. The
 build number rises with the commit, so the next run rebuilds the newest
-kernels with a newer release, and users get it with `dnf upgrade`.
+kernels with a newer release, and users get it with `dnf upgrade`. The
+`cachefiles-dkms` version rises with it too, and its upgrade has dkms build
+the module again for each installed kernel.
 
 ### More AlmaLinux releases, kernels or architectures
 
@@ -160,7 +162,9 @@ old plugin, and the next one installs the new kernels.
    `%files`. The package still pulls in the modules already built, which do
    no harm, and its release grows with the commit, so dnf upgrades to it.
 2. Say in the README that the repository is retired, and that
-   `sudo dnf remove 'kmod-cachefiles*'` takes away what is left.
+   `sudo dnf remove 'kmod-cachefiles*'` takes away what is left
+   (`sudo dnf remove cachefiles-dkms` for dkms users, whose builds for the
+   new kernels fail, so those kernels already use AlmaLinux's module).
 3. Merge. The push run publishes the new `kmod-cachefiles` although the new
    kernels fail to build.
 4. Disable the build workflow (`gh workflow disable build.yml`). Leave the

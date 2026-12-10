@@ -36,6 +36,8 @@ flowchart LR
   tools --> rpm
   rpm --> vmtest["vmtest<br/>per kernel, x86_64"]
   tools --> vmtest
+  rpm --> dkms["dkms<br/>per kernel, x86_64"]
+  tools --> dkms
   vmtest --> publish["publish<br/>environment: publish"]
   rpm --> publish
   tools --> publish
@@ -45,12 +47,13 @@ flowchart LR
 | Job | Runs on | Does | Script |
 |---|---|---|---|
 | plan | `almalinux:9` | Lists the newest kernels per AlmaLinux release from the vault's source repositories, drops those already released for every architecture at their build number. Outputs the matrices. | [plan.sh](../scripts/plan.sh) |
-| tools | Ubuntu | Builds `kmod-sign` for x86_64 and aarch64, and compiles the [VM specs](testing.md#the-vm-specs). For pull requests and act, also makes throwaway keys. | |
+| tools | Ubuntu | Builds `kmod-sign` for x86_64 and aarch64, and compiles the [VM specs](testing.md#the-vm-specs) and the [dkms specs](testing.md#the-dkms-specs). For pull requests and act, also makes throwaway keys. | |
 | srpm | `almalinux:9` | Reconstructs AlmaLinux's module source, proves it, adds the patch, builds the source RPM. | [make-srpm.sh](../scripts/make-srpm.sh) |
 | module | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module, unsigned, without an OIDC token; two jobs per kernel and architecture. | [build-rpm.sh](../scripts/build-rpm.sh) (`MODULE_OUT`) |
 | sign | Ubuntu, no container | Signs each module whose two builds are byte for byte the same through `kmod-sign module`, and no other. Builds nothing. | [sign-modules.sh](../scripts/sign-modules.sh), [ci-signing.sh](../scripts/ci-signing.sh) |
 | rpm | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module once more, without an OIDC token; `kmod-sign apply` puts the signed module in its place only if it is this build's module; checks vermagic and signature, installs the package next to the real kernel packages and checks which module modprobe resolves. | [build-rpm.sh](../scripts/build-rpm.sh) (`KMOD_SIGNED_MODULE`) |
 | vmtest | Ubuntu with KVM | For each kernel whose x86_64 package this run built: boots the kernel with it in an AlmaLinux VM with Secure Boot on, and runs the VM specs there, the patch's among them. Records a pass marker. | [vm-test.sh](../scripts/vm-test.sh), [vm-guest.sh](../scripts/vm-guest.sh) |
+| dkms | `almalinux:9` | For each kernel the VM test boots: builds `cachefiles-dkms` from the commit, installs it and the kernel, and runs the dkms specs. Gates nothing. | [build-dkms.sh](../scripts/build-dkms.sh) |
 | vm | Ubuntu | The VM test's one result, for the ruleset to require: passes if every kernel planned for the VM test passed it, or none was planned. | |
 | publish | `almalinux:9`, environment `publish` | Drops kernels without a VM pass, signs packages, uploads releases, regenerates the repository and signs its repodata. | [publish.sh](../scripts/publish.sh) |
 | deploy | Ubuntu | Deploys the site to GitHub Pages, if it changed. | |
@@ -59,11 +62,11 @@ Jobs pass their results as artifacts:
 
 | Artifact | From | To |
 |---|---|---|
-| `tools` | tools | sign, rpm, vmtest, publish |
+| `tools` | tools | sign, rpm, vmtest, dkms, publish |
 | `srpm-<kernel>` | srpm | module, rpm |
 | `module-<kernel>-<arch>-<build>` | module | sign |
 | `signed` | sign | rpm |
-| `rpm-<kernel>-<arch>` | rpm | vmtest (x86_64), publish |
+| `rpm-<kernel>-<arch>` | rpm | vmtest and dkms (x86_64), publish |
 | `vmtest-<kernel>` | vmtest | publish |
 | Pages artifact | publish | deploy |
 
@@ -132,7 +135,10 @@ sequenceDiagram
    signs each `repomd.xml`. The meta package is built, signed and released
    as `kmod-cachefiles-<nvr>` only when its
    [release](patch-and-packages.md#versions-and-names) is new; otherwise it
-   comes from that release, checked like the others.
+   comes from that release, checked like the others. The
+   [dkms package](patch-and-packages.md#the-dkms-package) is handled the
+   same way, as `cachefiles-dkms-<version>-1`, and goes to each
+   architecture's directory.
 
 ```
 kmod-cachefiles.repo           the dnf repository definition

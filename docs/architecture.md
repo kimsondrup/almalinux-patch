@@ -52,10 +52,10 @@ flowchart LR
 
 | Part | Where | What it does | Details |
 |---|---|---|---|
-| The patch and the packaging | [patches/](../patches/), [rpm/](../rpm/) | The kernel patch and its backports, the spec of the per-kernel module package, the meta package and its dnf plugin. | [Patch and packages](patch-and-packages.md) |
+| The patch and the packaging | [patches/](../patches/), [rpm/](../rpm/), [dkms/](../dkms/) | The kernel patch and its backports, the spec of the per-kernel module package, the meta package and its dnf plugin, and the dkms package, which builds the module on the machine from AlmaLinux's source. | [Patch and packages](patch-and-packages.md) |
 | Build workflow | [build.yml](../.github/workflows/build.yml), [scripts/](../scripts/) | On its schedule (`on.schedule` in build.yml): finds new kernels, rebuilds AlmaLinux's module source, builds, signs, tests in a Secure Boot VM, publishes. | [Build pipeline](build-pipeline.md) |
 | Checks workflow | [checks.yml](../.github/workflows/checks.yml) | Tests and lint on every pull request; the ruleset requires them. | [Testing](testing.md) |
-| GitHub releases | `cachefiles-kmod-*`, `function-v*` | The permanent store: one release per kernel build, one per version of the functions. | |
+| GitHub releases | `cachefiles-kmod-*`, `kmod-cachefiles-*`, `cachefiles-dkms-*`, `function-v*` | The permanent store: one release per kernel build, per version of the meta and dkms packages, and per version of the functions. | |
 | GitHub Pages | `https://kimsondrup.github.io/almalinux-patch/` | The dnf repository, regenerated from the releases on every run. | [Build pipeline](build-pipeline.md#the-site) |
 | Key Manager | Scaleway project `almalinux-patch-signing` | RSA keys that cannot be exported: `rpm`, `module`, `function-release`. | [Signing](signing.md) |
 | signer | Scaleway function, public | Signs one SHA-256 digest with the one key a job may use, after checking the job's GitHub OIDC token. | [Signing](signing.md) |
@@ -139,15 +139,17 @@ These decisions shape the rest; the other documents refer back to them.
   rulesets/          the main branch ruleset
   renovate.json5
 config.env           which AlmaLinux releases, kernels and architectures; service URLs
+dkms/                dkms.conf and build.sh of the cachefiles-dkms package
 docs/                this documentation
 keys/                public keys, written by signing-admin export-keys and committed
 patches/             the kernel patch(es), applied in name order;
   el9_7/             their backport for AlmaLinux 9.7
-rpm/                 cachefiles-kmod.spec, kmod-cachefiles.spec, the dnf plugin
+rpm/                 cachefiles-kmod.spec, kmod-cachefiles.spec, the dnf plugin, cachefiles-dkms.spec
 scripts/             the build's steps, their shared helpers, local runs, GitHub settings
 signing/             Go module: functions, kmod-sign, signing-admin
 signing/test/el9/    Go module of its own: kmod-sign checked by AlmaLinux 9's tools
 test/hygiene/        Go module of its own: checks of the repository itself
 test/vm/             Go module of its own: the module and the patch checked in a Secure Boot VM
+test/dkms/           Go module of its own: the cachefiles-dkms package checked in an AlmaLinux 9 container
 AGENTS.md            how to work here, for coding agents; CLAUDE.md imports it
 ```

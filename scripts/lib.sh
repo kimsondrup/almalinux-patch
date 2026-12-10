@@ -9,19 +9,15 @@ source "$TOP/config.env"
 
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+# kdist, alma_minor, patch_dir_in, check_alma_signature and the steps of
+# make-srpm.sh that the dkms package runs as well
+# shellcheck source=cachefiles-source.sh
+source "$TOP/scripts/cachefiles-source.sh"
 
 # 5.14.0-741.29.1.el9_9 -> 5.14.0
 kbase() { echo "${1%%-*}"; }
 # 5.14.0-741.29.1.el9_9 -> 741.29.1.el9_9
 krel() { echo "${1#*-}"; }
-# 5.14.0-741.29.1.el9_9 -> el9_9, the dist tag of the kernel's release
-kdist() { echo "${1##*.}"; }
-# 5.14.0-741.29.1.el9_9 -> 9.9, the vault directory the kernel is published in
-alma_minor() {
-  local d=${1##*.el}
-  [[ $d =~ ^[0-9]+_[0-9]+$ ]] || die "cannot tell the AlmaLinux minor release of kernel '$1'"
-  echo "${d/_/.}"
-}
 # 5.14.0-741.29.1.el9_9 -> el9
 el_major() { local m; m=$(alma_minor "$1"); echo "el${m%%.*}"; }
 
@@ -40,15 +36,9 @@ commits() {
   echo "$n"
 }
 
-# The directory of the patches a kernel gets, from the top of the repository:
-# patches/<dist tag> for a release with a backport of its own, because the
-# patches in patches/ do not apply to its cachefiles; else patches.
-patch_dir() { # kver
-  local d
-  d=patches/$(kdist "$1")
-  [[ -d $TOP/$d ]] || d=patches
-  echo "$d"
-}
+# The directory of the patches a kernel gets, from the top of the
+# repository (cachefiles-source.sh: patch_dir_in).
+patch_dir() { patch_dir_in "$TOP" "$1"; } # kver
 
 # The build number that goes into the RPM release of one kernel: it counts
 # the commits to the patches in patches/, the kmod spec, the module
@@ -66,6 +56,26 @@ pkgrel() { # kver
   } | sort -u | wc -l)
   [[ $n -gt 0 ]] || die "no commit touches the patches of $1 (shallow clone?)"
   echo "$n"
+}
+
+# The version of the cachefiles-dkms package: the commits to what it is
+# built from and to scripts/build-dkms.sh, which builds it, so it grows
+# whenever the package would change.
+dkms_version() {
+  commits dkms scripts/cachefiles-source.sh scripts/build-dkms.sh patches rpm/cachefiles-dkms.spec LICENSE
+}
+
+# The repository's URL on GitHub, for the packages' URL field: from
+# GITHUB_REPOSITORY in a workflow, else from the clone's origin.
+repo_url() {
+  local remote
+  if [[ -n ${GITHUB_REPOSITORY:-} ]]; then
+    echo "https://github.com/$GITHUB_REPOSITORY"
+    return
+  fi
+  remote=$(git -C "$TOP" remote get-url origin 2>/dev/null || true)
+  remote=${remote%.git}
+  echo "https://github.com/${remote##*github.com[:/]}"
 }
 
 # Name of the GitHub release (and git tag) holding one build: the SRPM's NVR.
@@ -101,13 +111,13 @@ fetch_any() {
   die "could not download $(basename "$dest") from any of: $*"
 }
 
-# Fail unless the RPM carries a valid AlmaLinux signature.
+# Fail unless the RPM carries a valid AlmaLinux signature
+# (cachefiles-source.sh: check_alma_signature). Also imports AlmaLinux's keys
+# into the system's rpm database, for the rpm -i of build-rpm.sh's install
+# test.
 check_alma_sig() { # rpm
-  local out
   rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux*
-  out=$(rpmkeys --checksig "$1") || die "$1: signature check failed: $out"
-  [[ $out == *"signatures OK"* ]] || die "$1: not signed by AlmaLinux: $out"
-  log "$out"
+  check_alma_signature "$1"
 }
 
 # Download an AlmaLinux binary RPM and check its signature. Binary packages

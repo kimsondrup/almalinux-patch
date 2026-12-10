@@ -83,6 +83,55 @@ sudo dnf remove 'kmod-cachefiles*'
 
 AlmaLinux's own `cachefiles.ko` is used again the next time the module is loaded.
 
+### Or build it on the machine, with dkms
+
+`cachefiles-dkms` holds no module of ours: only the patch and the scripts that
+build the module on the machine ([dkms/build.sh](dkms/build.sh)). For each
+installed kernel, and each kernel installed later, dkms downloads AlmaLinux's
+source RPM of that kernel and checks AlmaLinux's signature. It then proves that
+the RPM's `fs/cachefiles` is the source of the kernel's own `cachefiles.ko`, by
+building it and comparing `srcversion`, applies the patch and builds the module.
+dkms comes from EPEL:
+
+```sh
+sudo curl -fsSLo /etc/yum.repos.d/kmod-cachefiles.repo \
+    https://kimsondrup.github.io/almalinux-patch/kmod-cachefiles.repo
+sudo dnf install epel-release
+sudo dnf install cachefiles-dkms
+```
+
+It does not install beside `kmod-cachefiles`: remove that first. What differs
+from the packages above:
+
+- **The source is downloaded when a kernel is installed**, from the machine's
+  `baseos-source` repository (disabled in AlmaLinux's `.repo` files; dkms
+  enables it for that download alone), or else from vault.almalinux.org. The
+  machine must reach one of them, and needs a compiler and `kernel-devel`,
+  which dkms brings.
+- **Nothing holds kernels back.** When the build fails (the source cannot be
+  downloaded, the patch no longer applies, ...), the kernel boots with
+  AlmaLinux's own module. `dkms status` says so, and the log is in
+  `/var/lib/dkms/cachefiles/`.
+- **Secure Boot trusts a key on the machine.** dkms signs the module with a key
+  of its own, which it creates the first time, `/var/lib/dkms/mok.key`:
+  unencrypted, and readable by root. Enroll its certificate instead of ours.
+  Anyone who is root on the machine can then sign any module the kernel will
+  load.
+
+  ```sh
+  sudo mokutil --import /var/lib/dkms/mok.pub   # choose a one-time password
+  sudo reboot                                   # MokManager: Enroll MOK, enter it
+  ```
+
+- dkms installs the module as `/lib/modules/<kernel>/extra/cachefiles.ko.xz`,
+  and keeps AlmaLinux's own aside until the package is removed
+  (`sudo dnf remove cachefiles-dkms`).
+
+The module built this way has the `srcversion` of our binary package's module
+for the same kernel: the same source. The build workflow checks that for each
+new kernel, on x86_64. To use no package of ours at all, build `cachefiles-dkms` from a
+clone with [scripts/build-dkms.sh](scripts/build-dkms.sh).
+
 ## How it takes precedence over AlmaLinux's module
 
 Nothing of AlmaLinux's is replaced or excluded. `kmod-cachefiles-<kernel>`

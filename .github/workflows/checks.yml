@@ -7,7 +7,8 @@ name: checks
 #          the reproducible function bundle and its Scaleway runtime).
 #          Also builds kmod-sign and compiles the el9 specs
 #          (signing/test/el9, a module of its own) into a test binary, and
-#          vets the VM specs (test/vm, another), which build.yml runs.
+#          vets the VM specs (test/vm, another) and the dkms specs (test/dkms,
+#          another), which build.yml runs.
 #   el9    runs that binary in almalinux:9, which has no Go: kmod-sign's
 #          signatures checked by AlmaLinux 9's own rpm, gpg, openssl and the
 #          kernel's sign-file
@@ -41,6 +42,7 @@ jobs:
             signing/go.sum
             signing/test/el9/go.sum
             test/vm/go.sum
+            test/dkms/go.sum
       - name: gofmt
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - name: go mod tidy
@@ -63,6 +65,13 @@ jobs:
           test -z "$(gofmt -l . | tee /dev/stderr)"
           go mod tidy -diff
           go vet -tags vm ./...
+      # and these in its dkms job
+      - name: dkms specs
+        working-directory: test/dkms
+        run: |
+          test -z "$(gofmt -l . | tee /dev/stderr)"
+          go mod tidy -diff
+          go vet -tags dkms ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: el9
@@ -92,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: shellcheck
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh dkms/*.sh
       - uses: ./.github/actions/go
         with:
           cache-dependency-path: test/hygiene/go.sum

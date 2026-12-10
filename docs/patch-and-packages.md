@@ -34,7 +34,9 @@ the kernel and its updates stay AlmaLinux's.
 AlmaLinux 9 kernels are a base tarball plus hundreds of backported patches,
 so `fs/cachefiles` in the tarball is not what AlmaLinux compiled.
 [scripts/make-srpm.sh](../scripts/make-srpm.sh) reconstructs the real source
-and proves it before adding anything:
+and proves it before adding anything. The steps from the tarball to the
+patches are in [scripts/cachefiles-source.sh](../scripts/cachefiles-source.sh),
+which the [dkms package](#the-dkms-package) runs on users' machines as well.
 
 ```mermaid
 flowchart TD
@@ -70,6 +72,8 @@ fails. That is the signal to retire the repository (see
 | GitHub release and tag | the source RPM's name-version-release | `cachefiles-kmod-5.14.0-741.29.1.el9_9.3` |
 | Meta package release | commits that changed its spec or its files, then the number of kernels it lists ([publish.sh](../scripts/publish.sh)) | `2-2.3` |
 | Its GitHub release and tag | its name-version-release | `kmod-cachefiles-2-2.3` |
+| dkms package version | commits that changed what it is built from or how: `dkms/`, `scripts/cachefiles-source.sh`, `scripts/build-dkms.sh`, `patches/`, its spec, `LICENSE` ([lib.sh: dkms_version](../scripts/lib.sh)) | `7` |
+| Its GitHub release and tag | its name-version-release | `cachefiles-dkms-7-1` |
 
 A new version of the patch is a new commit to `patches/`, which raises the
 build number, so the newest kernels are built again and get a newer release.
@@ -79,7 +83,8 @@ A new module certificate does the same: every module signature names it.
 The meta package's release changes only when the package would: when its
 spec or files change, or a kernel joins the repository. A publish that
 changes neither takes the signed package from its GitHub release, and builds
-and signs nothing.
+and signs nothing. The dkms package works the same way, with no kernel in
+it: a new kernel needs no new version.
 
 ## The packages
 
@@ -88,6 +93,7 @@ and signs nothing.
 | `kmod-cachefiles-<uname -r>` | [rpm/cachefiles-kmod.spec](../rpm/cachefiles-kmod.spec), once per kernel and architecture | The patched module for exactly that kernel, in `/lib/modules/<kernel>/extra/cachefiles/`. It requires that kernel and is removed with it. |
 | `kmod-cachefiles` | [rpm/kmod-cachefiles.spec](../rpm/kmod-cachefiles.spec), by publish.sh when its release is new | One `Requires: (kmod-cachefiles-X if kernel-uname-r = X)` per kernel in the repository, so dnf adds the module for each installed kernel. Contains the dnf plugin. |
 | `cachefiles-kmod` (source) | make-srpm.sh | The reconstructed source plus the patch; in the disabled `kmod-cachefiles-source` repository. |
+| `cachefiles-dkms` | [rpm/cachefiles-dkms.spec](../rpm/cachefiles-dkms.spec), by [build-dkms.sh](../scripts/build-dkms.sh) when publish.sh finds its version new | No module: the patches and the scripts with which dkms builds the module on the machine, for each kernel ([The dkms package](#the-dkms-package)). noarch, in each architecture's repository. Conflicts with `kmod-cachefiles`. |
 
 ### Why the patched module wins
 
@@ -143,6 +149,48 @@ The plugin only runs inside dnf and dnf-automatic. PackageKit (Cockpit,
 GNOME Software) and plain `rpm` do not run it; a kernel installed that way
 uses AlmaLinux's module until `dnf upgrade` adds ours. The
 [README](../README.md#kernel-updates) has the commands to override the hold.
+
+## The dkms package
+
+`cachefiles-dkms` is for those who would rather build the module than install
+one of ours. It installs `/usr/src/cachefiles-<version>/`: [dkms.conf](../dkms/dkms.conf),
+[build.sh](../dkms/build.sh), `cachefiles-source.sh` and `patches/`. dkms runs
+`build.sh` for each installed kernel when the package is installed, and for
+each kernel installed later, through its kernel-install hook. For one kernel,
+`build.sh`:
+
+1. downloads the kernel's source RPM with `dnf download --source`: from the
+   machine's `baseos-source` repository, which AlmaLinux's `.repo` files define
+   disabled and `build.sh` enables for that download alone, or else from the
+   kernel's release on vault.almalinux.org, which keeps older releases'
+   kernels;
+2. checks AlmaLinux's signature against AlmaLinux's keys alone, in an rpm
+   database of its own: the system's holds every key imported on the
+   machine, EPEL's and ours among them;
+3. takes `fs/cachefiles` as AlmaLinux built it, builds it unpatched and
+   compares its `srcversion` with the kernel's own module, as make-srpm.sh
+   does;
+4. applies the patches of the kernel's release and builds the module.
+
+dkms then signs the module with its own key, `/var/lib/dkms/mok.key`, which
+it creates the first time, and installs it as
+`/lib/modules/<kernel>/extra/cachefiles.ko.xz`. It moves AlmaLinux's module
+into its own tree, `/var/lib/dkms/cachefiles/original_module/`, and puts it
+back when the module is removed; `build.sh` finds it there for the comparison
+when the module is built again. [dkms.conf](../dkms/dkms.conf) sets
+`NO_WEAK_MODULES`, because the module fits the one kernel it was built for,
+and builds for AlmaLinux 9's kernels of the default flavour alone.
+
+The package's `%posttrans` adds the version to dkms and installs the module
+for each installed kernel: it runs after every package of the transaction is
+in, `kernel-devel` among them. Its `%preun` removes the version from every
+kernel, on an upgrade too: the new version's `%posttrans` runs after it and
+installs its own.
+
+Nothing holds kernels back for the dkms package: the plugin cannot know
+before a kernel is installed whether its build will succeed. When it fails,
+the kernel keeps AlmaLinux's module, and `dkms status` and the log in
+`/var/lib/dkms/cachefiles/` say why.
 
 ## Limits
 

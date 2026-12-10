@@ -8,10 +8,11 @@ name: build
 # Pushing a change to patches/ or rpm/cachefiles-kmod.spec raises the build
 # number (scripts/lib.sh: pkgrel), so the newest kernels are rebuilt with it.
 # Every run redeploys the repository, even with nothing to build, so
-# changes to scripts/publish.sh, keys/ and the kmod-cachefiles package
-# (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*) go out at once, and a
-# site left behind its releases (a failed deploy, a run that published
-# nothing) is made whole by the next scheduled run.
+# changes to scripts/publish.sh, keys/, the kmod-cachefiles package
+# (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*) and the cachefiles-dkms
+# package (dkms/, rpm/cachefiles-dkms.spec) go out at once, and a site left
+# behind its releases (a failed deploy, a run that published nothing) is
+# made whole by the next scheduled run.
 # Every pull request builds and tests the newest kernel for x86_64, signs
 # with throwaway keys and publishes nothing. It has no path filter, so the
 # main ruleset can require the vm job: no change, Renovate's included, merges
@@ -40,7 +41,7 @@ on:
         default: ''
   push:
     branches: [main]
-    paths: [patches/**, rpm/**, scripts/**, keys/**, config.env, .github/workflows/build.yml]
+    paths: [patches/**, rpm/**, scripts/**, dkms/**, keys/**, config.env, .github/workflows/build.yml]
   pull_request:
 
 permissions:
@@ -115,6 +116,9 @@ jobs:
       - name: Build the VM specs
         working-directory: test/vm
         run: CGO_ENABLED=0 GOARCH=amd64 go test -c -tags vm -trimpath -o ../../tools/vm.test .
+      - name: Build the dkms specs
+        working-directory: test/dkms
+        run: CGO_ENABLED=0 GOARCH=amd64 go test -c -tags dkms -trimpath -o ../../tools/dkms.test .
       - name: Throwaway signing keys
         if: github.event_name == 'pull_request' || env.ACT
         run: tools/kmod-sign-x86_64 init-local tools/keys tools/private
@@ -318,6 +322,52 @@ jobs:
           name: vmtest-${{ matrix.kver }}
           path: passed
           if-no-files-found: error
+
+  # The cachefiles-dkms package of this commit, for each kernel the VM test
+  # boots: on AlmaLinux 9, dkms builds the module from AlmaLinux's source,
+  # and it must have the srcversion of this run's binary package; and the
+  # package installs, upgrades and goes again (test/dkms). It decides
+  # nothing that is published: a failure says that dkms does not build the
+  # module for that kernel on users' machines.
+  dkms:
+    needs: [plan, tools, rpm]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && needs.plan.outputs.vmtest != '[]' }}
+    name: dkms ${{ matrix.kver }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kver: ${{ fromJSON(needs.plan.outputs.vmtest) }}
+    runs-on: ubuntu-24.04
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    timeout-minutes: 60
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install epel-release
+          dnf -y -q install rpm-build git-core
+          if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the package's version counts commits
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tools
+          path: tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rpm-${{ matrix.kver }}-x86_64
+          path: kmod-rpm
+      - name: Build the package at two versions and run the dkms specs
+        env:
+          KVER: ${{ matrix.kver }}
+        run: |
+          chmod +x tools/dkms.test # artifacts do not keep the mode
+          rpm=$(scripts/build-dkms.sh dkms-rpm)
+          version=$(rpm -qp --qf '%{VERSION}' "$rpm")
+          next=$(DKMS_VERSION=$((version + 1)) scripts/build-dkms.sh dkms-rpm)
+          DKMS_RPM=$rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=$KVER.x86_64 \
+            KMOD_RPM="$(echo kmod-rpm/kmod-cachefiles-"$KVER".x86_64-*.rpm)" tools/dkms.test -ginkgo.v
 
   # The VM test's one result, for the main ruleset to require: the vmtest
   # jobs carry their kernel in their names. It passes when every kernel

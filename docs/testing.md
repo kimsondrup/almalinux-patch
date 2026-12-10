@@ -18,10 +18,12 @@ flowchart LR
     srpm["make-srpm.sh:<br/>source signature, srcversion,<br/>patch scope"]
     rpm["build-rpm.sh:<br/>vermagic, signature,<br/>modprobe resolution"]
     vm["vm-test.sh:<br/>Secure Boot boot"]
+    dkms["dkms specs:<br/>the module built on the machine"]
   end
   go & el9 & lint --> merge["merge to main<br/>(required by the ruleset)"]
   go --> rel["function release"]
   srpm --> rpm --> vm --> publish["publish"]
+  rpm --> dkms
 ```
 
 ## The checks workflow
@@ -31,9 +33,9 @@ push, without path filters, so the ruleset can require it.
 
 | Job | Runs | Required for merging |
 |---|---|---|
-| `go` | `gofmt`, `go mod tidy -diff`, `go vet`, `go test` in `signing/`; builds kmod-sign and compiles the [el9 specs](#the-el9-specs) into a test binary | yes |
+| `go` | `gofmt`, `go mod tidy -diff`, `go vet`, `go test` in `signing/`; builds kmod-sign and compiles the [el9 specs](#the-el9-specs) into a test binary; vets the [VM specs](#the-vm-specs) and the [dkms specs](#the-dkms-specs) | yes |
 | `el9` | That binary in `almalinux:9`, which has no Go | yes |
-| `lint` | shellcheck on `scripts/`, actionlint on the workflows, and the [hygiene checks](#the-hygiene-checks) | yes |
+| `lint` | shellcheck on `scripts/` and `dkms/`, actionlint on the workflows, and the [hygiene checks](#the-hygiene-checks) | yes |
 | `govulncheck` | known vulnerabilities in the signing module's dependencies (`signing/` only); daily as well, so a new one fails the scheduled run | no |
 
 ### Go tests
@@ -180,6 +182,33 @@ cache in the second read failed, with as many denials (measured 2026-12-04).
 The specs change the system, so they run only in that VM. The checks
 workflow vets them; only `vm-test.sh` runs them.
 
+## The dkms specs
+
+[test/dkms](../test/dkms/dkms_test.go) is a Ginkgo suite in a module of its
+own, like the VM specs. build.yml's `dkms` job runs it in an `almalinux:9`
+container for each kernel the VM test boots, with `cachefiles-dkms` built
+from the commit at two versions and the run's x86_64 binary package of that
+kernel. The specs install the package as a user would, then the kernel, and
+check that:
+
+- dkms builds the module when the kernel is installed, from AlmaLinux's
+  source RPM with its signature checked, and after the `srcversion`
+  comparison; modprobe then resolves `cachefiles` to it
+- the module has the binary package's `srcversion`, which AlmaLinux's own
+  does not have: the same source, patched
+- dkms signed it with its own key, `/var/lib/dkms/mok.pub`
+- the signature check of `build.sh` takes AlmaLinux's signature alone, not
+  EPEL's or ours, though the machine trusts both
+- `build.sh` builds nothing for a kernel with the binary package installed,
+  and nothing when AlmaLinux's module is not the source's
+- without `baseos-source`, the source comes from the vault
+- an upgrade of the package builds the module again, and removing it gives
+  the kernel AlmaLinux's module back
+
+The job gates nothing: the dkms package is published whatever it says. A
+failure says that users of `cachefiles-dkms` get AlmaLinux's module for that
+kernel, which needs a fix.
+
 ## Running it locally
 
 ### The whole workflow, with act
@@ -230,6 +259,19 @@ podman run --rm -v "$PWD:/src:Z" -w /src ubuntu:24.04 bash -c '
   apt-get update -q &&
   apt-get install -y -q qemu-system-x86 qemu-utils ovmf python3-virt-firmware genisoimage openssl jq curl &&
   scripts/vm-test.sh out/kmod-cachefiles-*.x86_64.rpm keys-test/kmod-cachefiles-mok.der vm.test'
+```
+
+The dkms specs need a kernel that is not installed yet, the binary package
+for it, and the dkms package at two versions, built in the container:
+
+```sh
+(cd test/dkms && CGO_ENABLED=0 GOARCH=amd64 go test -c -tags dkms -o ../../out/dkms.test .)
+podman run --rm -v "$PWD:/src:ro,Z" -v "$PWD/out:/out:Z" almalinux:9 bash -c '
+  dnf -y -q install epel-release && dnf -y -q install rpm-build git-core &&
+  cp -r /src /tmp/src && cd /tmp/src &&
+  rpm=$(scripts/build-dkms.sh /tmp/pkg) && next=$(DKMS_VERSION=999 scripts/build-dkms.sh /tmp/pkg) &&
+  DKMS_RPM=$rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=5.14.0-741.33.1.el9_9.x86_64 \
+    KMOD_RPM="$(echo /out/kmod-cachefiles-5.14.0-741.33.1.el9_9.x86_64-*.rpm)" /out/dkms.test -ginkgo.v'
 ```
 
 ### The Go module

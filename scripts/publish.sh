@@ -5,8 +5,8 @@
 #  2. upload them to one GitHub release per build, named after the SRPM
 #  3. download every released package, refuse any without a valid signature
 #     of ours (when KMOD_SIGN is set), add the kmod-cachefiles meta package
-#     (built and signed only when it changed, else taken from its release)
-#     and write the repository site:
+#     and the cachefiles-dkms package (each built and signed only when it
+#     changed, else taken from its release) and write the repository site:
 #       <site>/kmod-cachefiles.repo, RPM-GPG-KEY-kmod-cachefiles, index.html
 #       <site>/el9/{x86_64,aarch64,source}/  packages and repodata
 #
@@ -223,6 +223,36 @@ for dir in "$site"/el*/*/; do
   fi
 done
 
+# The dkms package (build-dkms.sh), noarch, goes to each architecture of
+# el9. Like the meta package, it is built and signed only when its version
+# has no release yet, cachefiles-dkms-<version>-1, and taken from that
+# release otherwise.
+dkms_file=cachefiles-dkms-$(dkms_version)-1.noarch.rpm
+dkms_tag=${dkms_file%.noarch.rpm}
+assets=
+if [[ -z $local_only ]]; then
+  assets=$(gh release view "$dkms_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+fi
+if grep -qxF "$dkms_file" <<<"$assets"; then
+  gh release download "$dkms_tag" --repo "$GITHUB_REPOSITORY" --pattern "$dkms_file" --dir "$work"
+  require_ours "$work/$dkms_file"
+  log "cachefiles-dkms is unchanged: taken from release $dkms_tag"
+else
+  "$TOP/scripts/build-dkms.sh" "$work" >/dev/null
+  sign_rpms "$work/$dkms_file"
+  if [[ -z $local_only ]]; then
+    log "Creating release $dkms_tag"
+    gh release create "$dkms_tag" --repo "$GITHUB_REPOSITORY" --target "${GITHUB_SHA:?}" --latest=false \
+      --title "cachefiles-dkms ${dkms_tag#cachefiles-dkms-}" \
+      --notes "The cachefiles-dkms package. Install it from the dnf repository; see the README." \
+      "$work/$dkms_file"
+  fi
+fi
+for dir in "$site"/el9/*/; do
+  [[ ${dir%/} != */source ]] || continue
+  cp "$work/$dkms_file" "$dir"
+done
+
 for dir in "$site"/el*/*/; do
   createrepo_c --quiet --general-compress-type=gz "$dir"
   if [[ $signing == 1 ]]; then
@@ -273,13 +303,16 @@ $gpgcheck
 EOF
 
 # One table row per package on the site, newest kernel first and the meta
-# package above them all; within a kernel, newest build first.
+# and dkms packages above them all; within a kernel, newest build first.
 package_rows() {
-  local f name version release arch built kernel build
+  local f name version release arch built kernel build dkms_listed=
   for f in "$site"/el*/*/*.rpm; do
     IFS=$'\t' read -r name version release arch built < <(rpmq '%{NAME}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{BUILDTIME}\n' "$f")
     case $name in
       kmod-cachefiles) kernel=all build=$release ;;
+      cachefiles-dkms) # the same file is in each architecture's directory
+        [[ -z $dkms_listed ]] || continue
+        dkms_listed=1 kernel=all build=$version ;;
       kmod-cachefiles-*) kernel=${name#kmod-cachefiles-} build=${release##*.} ;;
       cachefiles-kmod) kernel=$version-${release%.*} build=${release##*.} arch=source ;;
       *) die "no row for package $f" ;;
@@ -325,6 +358,11 @@ EOF
   cat <<EOF
 <pre><code>sudo dnf config-manager --add-repo ${pages_url}kmod-cachefiles.repo
 sudo dnf install kmod-cachefiles</code></pre>
+<p>Or have dkms build the module on the machine, from AlmaLinux's own
+source:</p>
+<pre><code>sudo dnf config-manager --add-repo ${pages_url}kmod-cachefiles.repo
+sudo dnf install epel-release
+sudo dnf install cachefiles-dkms</code></pre>
 <p>Read the <a href="$url#readme">README</a> before you install it.</p>
 <h2>Packages</h2>
 EOF
