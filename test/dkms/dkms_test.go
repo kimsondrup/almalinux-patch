@@ -4,6 +4,7 @@ package dkms_test
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +28,7 @@ var (
 	arch     string // its architecture
 	minor    string // its AlmaLinux release, 9.9 for el9_9
 	dkmsRPM  string // the package under test
+	dkmsSRPM string // its source RPM
 	nextRPM  string // the same package with a higher version, to upgrade to
 	kmodRPM  string // the binary package of the kernel, from the same commit
 	version  string // dkmsRPM's version, which is the module's in dkms
@@ -43,13 +45,14 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	Expect(readFile("/etc/almalinux-release")).To(HavePrefix("AlmaLinux release 9"))
 	kernel = os.Getenv("KMOD_KERNEL")
 	dkmsRPM = os.Getenv("DKMS_RPM")
+	dkmsSRPM = os.Getenv("DKMS_SRPM")
 	nextRPM = os.Getenv("DKMS_RPM_NEXT")
 	kmodRPM = os.Getenv("KMOD_RPM")
-	for name, value := range map[string]string{"KMOD_KERNEL": kernel, "DKMS_RPM": dkmsRPM, "DKMS_RPM_NEXT": nextRPM, "KMOD_RPM": kmodRPM} {
+	for name, value := range map[string]string{"KMOD_KERNEL": kernel, "DKMS_RPM": dkmsRPM, "DKMS_SRPM": dkmsSRPM, "DKMS_RPM_NEXT": nextRPM, "KMOD_RPM": kmodRPM} {
 		Expect(value).NotTo(BeEmpty(), "set %s (doc.go)", name)
 	}
 	// The specs run commands in other directories.
-	for _, rpm := range []*string{&dkmsRPM, &nextRPM, &kmodRPM} {
+	for _, rpm := range []*string{&dkmsRPM, &dkmsSRPM, &nextRPM, &kmodRPM} {
 		abs, err := filepath.Abs(*rpm)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(abs).To(BeAnExistingFile())
@@ -152,6 +155,50 @@ var _ = Describe("cachefiles-dkms", Ordered, func() {
 		replaceFile(kept, module)
 		Expect(refusedBuild(ctx)).To(HaveExactElements(ContainSubstring("does not match AlmaLinux's cachefiles.ko (" + srcversion(ctx, ours) + ")")))
 		Expect(cache).NotTo(BeADirectory(), "the source that failed the comparison is still kept")
+	})
+
+	It("builds the same package from its source RPM, with changes of one's own", func(ctx SpecContext) {
+		// As the README says: a change in the tarball, and one as a patch
+		// the spec names. The package brought rpm-build.
+		top := GinkgoT().TempDir()
+		run(ctx, "rpm", "-i", "--define", "_topdir "+top, dkmsSRPM)
+		sources := filepath.Join(top, "SOURCES")
+		tarball := glob(sources, "cachefiles-*.tar.gz")
+		run(ctx, "tar", "-xzf", tarball, "-C", sources)
+		tree := filepath.Join(sources, "cachefiles-"+version)
+		conf := filepath.Join(tree, "dkms.conf")
+		Expect(os.WriteFile(conf, []byte(readFile(conf)+"# a change in the tarball\n"), 0o644)).To(Succeed())
+		run(ctx, "tar", "-czf", tarball, "-C", sources, "cachefiles-"+version)
+		// a line after the first, with context on both sides: patch takes a
+		// hunk with none after it for a change at the end of the file
+		head := strings.SplitN(readFile(filepath.Join(tree, "build.sh")), "\n", 3)
+		first := head[0]
+		Expect(os.WriteFile(filepath.Join(sources, "mine.patch"), []byte(fmt.Sprintf(`--- a/build.sh
++++ b/build.sh
+@@ -1,2 +1,3 @@
+ %s
++# a change as a patch
+ %s
+`, first, head[1])), 0o644)).To(Succeed())
+		spec := filepath.Join(top, "SPECS/cachefiles-dkms.spec")
+		// a tag may stand anywhere in the preamble
+		Expect(os.WriteFile(spec, []byte("Patch1: mine.patch\n"+readFile(spec)), 0o644)).To(Succeed())
+		run(ctx, "rpmbuild", "-bb", "--define", "_topdir "+top, spec)
+
+		rebuilt := glob(top, "RPMS/noarch/cachefiles-dkms-"+version+"-1.noarch.rpm")
+		want, got := fileDigests(ctx, dkmsRPM), fileDigests(ctx, rebuilt)
+		Expect(slices.Sorted(maps.Keys(got))).To(Equal(slices.Sorted(maps.Keys(want))), "the packages hold different files")
+		var changed []string
+		for file, digest := range want {
+			if got[file] != digest {
+				changed = append(changed, file)
+			}
+		}
+		dir := "/usr/src/cachefiles-" + version
+		Expect(changed).To(ConsistOf(dir+"/dkms.conf", dir+"/build.sh"))
+		Expect(fileIn(ctx, rebuilt, dir+"/dkms.conf")).To(HaveSuffix("# a change in the tarball\n"))
+		lines := strings.SplitN(fileIn(ctx, rebuilt, dir+"/build.sh"), "\n", 3)
+		Expect(lines[:2]).To(Equal([]string{first, "# a change as a patch"}))
 	})
 
 	It("does not install beside kmod-cachefiles", func(ctx SpecContext) {

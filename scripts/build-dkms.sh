@@ -9,7 +9,8 @@
 # Usage: build-dkms.sh <output dir>
 # Env: DKMS_VERSION  the package's version (default: lib.sh: dkms_version,
 #                    from the git history)
-# Prints the path of the package.
+# Writes the package and its source RPM, which builds it again without this
+# checkout, and prints the path of the package.
 #
 # Runs on AlmaLinux 9 with rpm-build, in a clone with full history.
 # shellcheck source=lib.sh
@@ -38,10 +39,12 @@ if [[ $spec =~ @[A-Z_]+@ ]]; then die "unfilled ${BASH_REMATCH[0]} left in the s
 printf '%s\n' "$spec" >"$work/src/cachefiles-dkms.spec"
 
 mkdir -p "$outdir"
-rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" --define "_sourcedir $work/src" --define "_rpmdir $outdir" \
+rpmbuild -ba --quiet --define "_topdir $work/rpmbuild" --define "_sourcedir $work/src" \
+  --define "_rpmdir $outdir" --define "_srcrpmdir $outdir" \
   --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' \
   "$work/src/cachefiles-dkms.spec" >&2
 rpm=$outdir/cachefiles-dkms-$version-1.noarch.rpm
-[[ -f $rpm ]] || die "rpmbuild did not produce $rpm"
-log "Wrote $rpm"
+srpm=$outdir/cachefiles-dkms-$version-1.src.rpm
+[[ -f $rpm && -f $srpm ]] || die "rpmbuild did not produce $rpm and $srpm"
+log "Wrote $rpm and $srpm"
 echo "$rpm"

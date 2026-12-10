@@ -224,34 +224,37 @@ for dir in "$site"/el*/*/; do
 done
 
 # The dkms package (build-dkms.sh), noarch, goes to each architecture of
-# el9. Like the meta package, it is built and signed only when its version
-# has no release yet, cachefiles-dkms-<version>-1, and taken from that
-# release otherwise.
+# el9, and its source RPM to el9/source. Like the meta package, they are
+# built and signed only when their version has no release yet,
+# cachefiles-dkms-<version>-1, and taken from that release otherwise.
 dkms_file=cachefiles-dkms-$(dkms_version)-1.noarch.rpm
 dkms_tag=${dkms_file%.noarch.rpm}
+dkms_src=$dkms_tag.src.rpm
 assets=
 if [[ -z $local_only ]]; then
   assets=$(gh release view "$dkms_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
 fi
-if grep -qxF "$dkms_file" <<<"$assets"; then
-  gh release download "$dkms_tag" --repo "$GITHUB_REPOSITORY" --pattern "$dkms_file" --dir "$work"
-  require_ours "$work/$dkms_file"
+if grep -qxF "$dkms_file" <<<"$assets" && grep -qxF "$dkms_src" <<<"$assets"; then
+  gh release download "$dkms_tag" --repo "$GITHUB_REPOSITORY" --pattern "$dkms_file" --pattern "$dkms_src" --dir "$work"
+  require_ours "$work/$dkms_file" "$work/$dkms_src"
   log "cachefiles-dkms is unchanged: taken from release $dkms_tag"
 else
   "$TOP/scripts/build-dkms.sh" "$work" >/dev/null
-  sign_rpms "$work/$dkms_file"
+  sign_rpms "$work/$dkms_file" "$work/$dkms_src"
   if [[ -z $local_only ]]; then
     log "Creating release $dkms_tag"
     gh release create "$dkms_tag" --repo "$GITHUB_REPOSITORY" --target "${GITHUB_SHA:?}" --latest=false \
       --title "cachefiles-dkms ${dkms_tag#cachefiles-dkms-}" \
-      --notes "The cachefiles-dkms package. Install it from the dnf repository; see the README." \
-      "$work/$dkms_file"
+      --notes "The cachefiles-dkms package and its source RPM. Install it from the dnf repository; see the README." \
+      "$work/$dkms_file" "$work/$dkms_src"
   fi
 fi
 for dir in "$site"/el9/*/; do
   [[ ${dir%/} != */source ]] || continue
   cp "$work/$dkms_file" "$dir"
 done
+mkdir -p "$site/el9/source"
+cp "$work/$dkms_src" "$site/el9/source/"
 
 for dir in "$site"/el*/*/; do
   createrepo_c --quiet --general-compress-type=gz "$dir"
@@ -310,9 +313,13 @@ package_rows() {
     IFS=$'\t' read -r name version release arch built < <(rpmq '%{NAME}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{BUILDTIME}\n' "$f")
     case $name in
       kmod-cachefiles) kernel=all build=$release ;;
-      cachefiles-dkms) # the same file is in each architecture's directory
-        [[ -z $dkms_listed ]] || continue
-        dkms_listed=1 kernel=all build=$version ;;
+      cachefiles-dkms)
+        if [[ $f == *.src.rpm ]]; then
+          kernel=all build=$version arch=source
+        else # the same file is in each architecture's directory
+          [[ -z $dkms_listed ]] || continue
+          dkms_listed=1 kernel=all build=$version
+        fi ;;
       kmod-cachefiles-*) kernel=${name#kmod-cachefiles-} build=${release##*.} ;;
       cachefiles-kmod) kernel=$version-${release%.*} build=${release##*.} arch=source ;;
       *) die "no row for package $f" ;;

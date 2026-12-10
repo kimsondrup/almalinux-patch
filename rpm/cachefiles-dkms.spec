@@ -3,9 +3,11 @@
 # a module we built. It holds our patches and the scripts that build the
 # module (dkms/build.sh), nothing built.
 #
-# This is a template: scripts/build-dkms.sh fills in @VERSION@, which grows
-# when the package changes, and @URL@, and builds it from Source0, the
-# package's /usr/src directory.
+# In the repository, rpm/cachefiles-dkms.spec is a template:
+# scripts/build-dkms.sh fills in the version, which grows when the package
+# changes, and the URL, and builds the package and its source RPM from
+# Source0, the package's /usr/src directory. The source RPM builds the
+# package again, with changes of one's own: the README says how.
 
 Name:           cachefiles-dkms
 Version:        @VERSION@
@@ -38,7 +40,8 @@ applies the patches and builds the module, which dkms signs with its own
 key. Kernels installed later get the module the same way.
 
 %prep
-%setup -q -n cachefiles-%{version}
+# applies the PatchN: lines one adds, to the tarball's tree
+%autosetup -p1 -n cachefiles-%{version}
 
 %install
 mkdir -p %{buildroot}%{_usrsrc}

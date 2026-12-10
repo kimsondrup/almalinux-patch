@@ -210,6 +210,8 @@ check that:
   then keeps no source; and nothing for a kernel with the binary package
   installed
 - the package does not install beside `kmod-cachefiles`
+- the package's source RPM builds the same package again, with a change in
+  its tarball and a patch named in its spec, as the README shows
 - the signature check takes AlmaLinux's signature alone: EPEL's, which the
   machine trusts, is refused, and so is an unsigned package; and `build.sh`
   refuses an unsigned source RPM of the kernel's name served as
@@ -292,7 +294,7 @@ podman run --rm -v "$PWD:/src:ro,Z" -v "$PWD/out:/out:Z" almalinux:9 bash -c '
   cp -r /src /tmp/src && cd /tmp/src &&
   rpm=$(scripts/build-dkms.sh /tmp/pkg) && next=$(DKMS_VERSION=999 scripts/build-dkms.sh /tmp/pkg) &&
   dnf -y -q remove git-core rpm-build dnf-plugins-core &&
-  DKMS_RPM=$rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=5.14.0-741.33.1.el9_9.x86_64 \
+  DKMS_RPM=$rpm DKMS_SRPM=${rpm%.noarch.rpm}.src.rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=5.14.0-741.33.1.el9_9.x86_64 \
     KMOD_RPM="$(echo /out/kmod-cachefiles-5.14.0-741.33.1.el9_9.x86_64-*.rpm)" /out/dkms.test -ginkgo.v'
 ```
 

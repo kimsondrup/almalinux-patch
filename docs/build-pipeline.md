@@ -137,8 +137,8 @@ sequenceDiagram
    [release](patch-and-packages.md#versions-and-names) is new; otherwise it
    comes from that release, checked like the others. The
    [dkms package](patch-and-packages.md#the-dkms-package) is handled the
-   same way, as `cachefiles-dkms-<version>-1`, and goes to each
-   architecture's directory.
+   same way, as `cachefiles-dkms-<version>-1` with its source RPM, and goes
+   to each architecture's directory, the source RPM to `source/`.
 
 ```
 kmod-cachefiles.repo           the dnf repository definition

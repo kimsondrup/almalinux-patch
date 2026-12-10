@@ -77,6 +77,24 @@ func moduleIn(ctx context.Context, rpm string) string {
 	return matches[0]
 }
 
+// fileDigests returns the digest of each file a package holds, by its path:
+// an empty one for a directory.
+func fileDigests(ctx context.Context, rpm string) map[string]string {
+	GinkgoHelper()
+	digests := map[string]string{}
+	for line := range strings.Lines(run(ctx, "rpm", "-qp", "--qf", `[%{FILENAMES} %{FILEDIGESTS}\n]`, rpm)) {
+		file, digest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		digests[file] = digest
+	}
+	return digests
+}
+
+// fileIn returns the content of a file a package holds.
+func fileIn(ctx context.Context, rpm, file string) string {
+	GinkgoHelper()
+	return run(ctx, "sh", "-c", `rpm2cpio "$1" | cpio -i --quiet --to-stdout ".$2"`, "sh", rpm, file)
+}
+
 // dkmsStatus returns what dkms says of the cachefiles module.
 func dkmsStatus(ctx context.Context) string {
 	GinkgoHelper()

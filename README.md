@@ -121,9 +121,9 @@ from the packages above:
 
 - **Nothing holds kernels back.** When the build fails (the source cannot be
   downloaded, the patch no longer applies, ...), the kernel keeps the module
-  it had: AlmaLinux's own, for a new kernel. dkms names the log of the build, and `dkms status`
-  shows no `installed` line for that kernel. To try again:
-  `sudo dkms autoinstall --kernelver <kernel>`.
+  it had: AlmaLinux's own, for a new kernel. dkms names the log of the
+  build, and `dkms status` shows no `installed` line for that kernel. To try
+  again: `sudo dkms autoinstall --kernelver <kernel>`.
 - **Secure Boot trusts a key on the machine.** dkms signs the module with a key
   of its own, which it creates the first time, `/var/lib/dkms/mok.key`:
   unencrypted, and readable by root. Enroll its certificate instead of ours.
@@ -141,8 +141,42 @@ from the packages above:
 
 The module built this way has the `srcversion` of our binary package's module
 for the same kernel: the same source. The build workflow checks that for each
-new kernel, on x86_64. To use no package of ours at all, build `cachefiles-dkms` from a
-clone with [scripts/build-dkms.sh](scripts/build-dkms.sh).
+new kernel, on x86_64.
+
+#### With changes of your own
+
+The package's source RPM builds it again, with changes of your own and
+without a clone of this repository. On AlmaLinux 9, with the repository file
+above:
+
+```sh
+sudo dnf install rpm-build dnf-plugins-core
+dnf download --source --enablerepo=kmod-cachefiles-source cachefiles-dkms
+rpm -i cachefiles-dkms-*.src.rpm   # into ~/rpmbuild
+```
+
+Change the files in its tarball:
+
+```sh
+cd ~/rpmbuild/SOURCES
+tar -xzf cachefiles-<version>.tar.gz
+# edit cachefiles-<version>/: build.sh, patches/, ...
+tar -czf cachefiles-<version>.tar.gz cachefiles-<version>
+```
+
+or put a patch in `~/rpmbuild/SOURCES` and name it in the spec,
+`Patch1: mine.patch`: it applies to the tarball's `cachefiles-<version>/`
+with `-p1`. Then build and install it:
+
+```sh
+rpmbuild -bb ~/rpmbuild/SPECS/cachefiles-dkms.spec
+sudo dnf install ~/rpmbuild/RPMS/noarch/cachefiles-dkms-*.noarch.rpm
+```
+
+While our repository is enabled, dnf replaces your package with our next
+version: `excludepkgs=cachefiles-dkms` in its `[kmod-cachefiles]` section
+keeps yours. A clone of this repository builds the package as well, with
+[scripts/build-dkms.sh](scripts/build-dkms.sh).
 
 ## How it takes precedence over AlmaLinux's module
 

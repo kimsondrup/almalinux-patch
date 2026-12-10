@@ -12,7 +12,8 @@
 // AlmaLinux did not sign, the binary package installed beside it), the
 // download from the vault when the machine has no baseos-source, the
 // upgrade to a newer package, and the removal, which gives the kernel its
-// own module back.
+// own module back; and that the package's source RPM builds it again, with
+// changes of one's own.
 //
 // It is a Go module of its own so that Ginkgo and Gomega stay out of the
 // other modules.
@@ -23,7 +24,8 @@
 // build.yml's dkms job gives them:
 //
 //	CGO_ENABLED=0 GOARCH=amd64 go test -c -tags dkms -o dkms.test .
-//	DKMS_RPM=cachefiles-dkms-<v>-1.noarch.rpm DKMS_RPM_NEXT=cachefiles-dkms-<v+1>-1.noarch.rpm \
+//	DKMS_RPM=cachefiles-dkms-<v>-1.noarch.rpm DKMS_SRPM=cachefiles-dkms-<v>-1.src.rpm \
+//	  DKMS_RPM_NEXT=cachefiles-dkms-<v+1>-1.noarch.rpm \
 //	  KMOD_KERNEL=<kernel, as uname -r says it> KMOD_RPM=kmod-cachefiles-<kernel>-<build>.rpm \
 //	  ./dkms.test -ginkgo.v
 package dkms

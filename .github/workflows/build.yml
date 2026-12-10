@@ -370,7 +370,7 @@ jobs:
           next=$(DKMS_VERSION=$((version + 1)) scripts/build-dkms.sh dkms-rpm)
           # What building the package took, which the package must bring itself
           dnf -y -q remove git-core rpm-build "$(rpm -q --whatprovides 'dnf-command(download)' --qf '%{NAME}')"
-          DKMS_RPM=$rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=$KVER.x86_64 \
+          DKMS_RPM=$rpm DKMS_SRPM=${rpm%.noarch.rpm}.src.rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=$KVER.x86_64 \
             KMOD_RPM="$(echo kmod-rpm/kmod-cachefiles-"$KVER".x86_64-*.rpm)" tools/dkms.test -ginkgo.v
 
   # The one result of the VM test and the dkms specs, for the main ruleset

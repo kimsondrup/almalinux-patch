@@ -202,9 +202,14 @@ kernel and once more.
 
 Nothing holds kernels back for the dkms package: the plugin cannot know
 before a kernel is installed whether its build will succeed. When it fails,
-the kernel keeps AlmaLinux's module. dkms names the log of the build, which
-the module's next build replaces, and nothing tries again by itself:
-`dkms autoinstall --kernelver <kernel>` does.
+the kernel keeps the module it had: AlmaLinux's, for a new kernel. dkms
+names the log of the build, which the module's next build replaces, and
+nothing tries again by itself: `dkms autoinstall --kernelver <kernel>` does.
+
+Its source RPM goes to `el9/source/` beside the binary packages'. It builds
+the package again without a clone of this repository, and with changes of
+one's own: the spec's `%autosetup -p1` applies the `PatchN:` lines one adds,
+as the [README](../README.md#with-changes-of-your-own) shows.
 
 ## Limits
 
