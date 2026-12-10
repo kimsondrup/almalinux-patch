@@ -89,7 +89,11 @@ and dkms, and downloads the kernel's source RPM.
   its own sake sets it, and puts back what it changed with `replaceFile`.
 - **A refusal is asserted by the message `build.sh` dies with**, read from
   the log dkms names, never by a failing `dkms build` alone: dkms fails the
-  same way whatever stopped the build.
+  same way whatever stopped the build. It must be the last line `build.sh`
+  printed (`expectRefusal`): a build that went on past it can fail on a
+  command's error, which prints no `ERROR:` line of ours. A stand-in for
+  AlmaLinux's source RPM keeps its spec's name, `kernel.spec`, so a build
+  that goes on reads it.
 - **The expectations come from AlmaLinux, dnf and the binary package**: the
   kernel's own module's `srcversion`, that of the run's binary package's
   module, what `baseos-source` carries, and dkms's certificate, never from

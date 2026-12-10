@@ -9,11 +9,12 @@
 // that, patched, it has the srcversion of the binary package's module for
 // the same kernel, so both come from the same source. They check the
 // refusals (a source that is not AlmaLinux's module's, a source RPM that
-// AlmaLinux did not sign, the binary package installed beside it), the
-// download from the vault when the machine has no baseos-source, the
-// upgrade to a newer package, and the removal, which gives the kernel its
-// own module back; and that the package's source RPM builds it again, with
-// changes of one's own.
+// AlmaLinux did not sign, another of AlmaLinux's served as the kernel's, the
+// binary package installed beside it), the download from the vault when the
+// machine has no baseos-source, the upgrade to a newer package, and the
+// removal, which gives the kernel its own module back; and that the
+// package's source RPM builds it again, with changes of one's own, as a
+// package that installs over it.
 //
 // It is a Go module of its own so that Ginkgo and Gomega stay out of the
 // other modules.

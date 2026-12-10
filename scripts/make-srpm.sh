@@ -37,6 +37,7 @@ shopt -u patsub_replacement 2>/dev/null || true # keep '&' literal in ${x//a/b}
 # --- 1. the AlmaLinux kernel source RPM ------------------------------------
 fetch "$VAULT_URL/$minor/BaseOS/Source/Packages/kernel-$kver.src.rpm" "$work/kernel.src.rpm"
 check_alma_sig "$work/kernel.src.rpm"
+check_kernel_srpm "$work/kernel.src.rpm" "$kver"
 unpack_kernel_srpm "$work/kernel.src.rpm" "$work/srpm"
 rm "$work/kernel.src.rpm"
 

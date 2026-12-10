@@ -168,7 +168,8 @@ each kernel installed later, through its kernel-install hook. For one kernel,
    database of its own: the system's holds every key imported on the
    machine, EPEL's and ours among them; and that the package is
    `kernel-<version>-<release>`, as a repository could serve any of
-   AlmaLinux's under that name;
+   AlmaLinux's under that name (cachefiles-source.sh: `check_kernel_srpm`,
+   which make-srpm.sh runs too);
 3. takes `fs/cachefiles` as AlmaLinux built it, builds it unpatched and
    compares its `srcversion` with the kernel's own module, as make-srpm.sh
    does, and keeps the source, proven, in
@@ -176,7 +177,8 @@ each kernel installed later, through its kernel-install hook. For one kernel,
 4. applies the patches of the kernel's release and builds the module.
 
 A later build for the same kernel takes the kept source instead of steps 1
-and 2, and needs no network; step 3 proves it again, and a source that
+and 2, and needs no network, unless `cache_format` grew in between; step 3
+proves it again, and a source that
 fails the comparison is not kept, while any other failure leaves it. A build
 drops the sources kept for kernels no longer installed, and in another
 format (`build.sh`'s `cache_format`, which grows when what a source holds
@@ -202,14 +204,16 @@ kernel and once more.
 
 Nothing holds kernels back for the dkms package: the plugin cannot know
 before a kernel is installed whether its build will succeed. When it fails,
-the kernel keeps the module it had: AlmaLinux's, for a new kernel. dkms
+the kernel keeps the module it had: AlmaLinux's for a new kernel, and after
+an upgrade of the package, whose `%preun` took the old version's out. dkms
 names the log of the build, which the module's next build replaces, and
 nothing tries again by itself: `dkms autoinstall --kernelver <kernel>` does.
 
 Its source RPM goes to `el9/source/` beside the binary packages'. It builds
 the package again without a clone of this repository, and with changes of
 one's own: the spec's `%autosetup -p1` applies the `PatchN:` lines one adds,
-as the [README](../README.md#with-changes-of-your-own) shows.
+and a raised `Release` installs it over ours, as the
+[README](../README.md#with-changes-of-your-own) shows.
 
 ## Limits
 

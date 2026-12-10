@@ -2,8 +2,9 @@
 # fs/cachefiles as AlmaLinux built it, from an AlmaLinux kernel source RPM,
 # and our patches on top. scripts/make-srpm.sh (through lib.sh) makes the
 # source of the binary packages with it, and dkms/build.sh the module that
-# dkms builds on a user's machine, so both take the source the same way and
-# check it the same way. Source this file; do not run it.
+# dkms builds on a user's machine, so both take the source the same way, and
+# prove the same way that it is the kernel's and the source of its module.
+# Source this file; do not run it.
 #
 # Needs rpm (rpmkeys, rpm2cpio), rpm-build (rpmspec), cpio, xz, git-core
 # (git apply), patch, make, gcc and kmod (modinfo).
@@ -115,6 +116,17 @@ decompress() { # patch file -> stdout
 # a copy beside tree, <tree>.unpatched, so the caller's clean-up of tree's
 # directory takes it too when the build fails. When the srcversions differ,
 # it removes the kept copy of tree the caller names, so it is not used again.
+# check_kernel_srpm refuses a source RPM that is not kernel-<kver>. A
+# signature says who made a file, not which it is: a repository or a mirror
+# can serve any of AlmaLinux's signed source RPMs under the kernel's name,
+# and unpack_kernel_srpm reads its spec. The callers check the signature
+# first.
+check_kernel_srpm() { # file kver
+  local nvr
+  nvr=$(rpm -qp --nosignature --nodigest --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$1") || die "cannot read $1"
+  [[ $nvr == "kernel-$2" ]] || die "$1 is AlmaLinux's $nvr, not kernel-$2"
+}
+
 prove_alma_source() { # tree kernel-build-dir alma-module [kept copy of tree]
   local verify=$1.unpatched want got
   want=$(modinfo -F srcversion "$3") || die "cannot read the srcversion of $3"

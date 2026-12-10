@@ -81,10 +81,7 @@ else
   fi
   [[ -f $work/$srpm ]] || die "dnf did not download $srpm"
   check_alma_signature "$work/$srpm"
-  # The signature says who made the file, not which it is: a repository can
-  # serve any of AlmaLinux's under this name, and step 2 reads its spec.
-  nvr=$(rpm -qp --nosignature --nodigest --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$work/$srpm")
-  [[ $nvr == "kernel-$kver" ]] || die "$srpm is AlmaLinux's $nvr, not kernel-$kver"
+  check_kernel_srpm "$work/$srpm" "$kver"
   unpack_kernel_srpm "$work/$srpm" "$work/srpm"
   rm "$work/$srpm"
 

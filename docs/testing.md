@@ -115,7 +115,7 @@ commands in [AGENTS.md](../AGENTS.md#checks).
 
 | Script | Checks |
 |---|---|
-| [make-srpm.sh](../scripts/make-srpm.sh) | The kernel source RPM's AlmaLinux signature. The reconstructed `fs/cachefiles` compiles to AlmaLinux's `srcversion`. Our patches only change `fs/cachefiles` and apply without fuzz. |
+| [make-srpm.sh](../scripts/make-srpm.sh) | The kernel source RPM's AlmaLinux signature, and that it is the kernel's. The reconstructed `fs/cachefiles` compiles to AlmaLinux's `srcversion`. Our patches only change `fs/cachefiles` and apply without fuzz. |
 | [build-rpm.sh](../scripts/build-rpm.sh) | The module's vermagic matches the kernel. Its signature is by the certificate in `keys/` (`sig_key` is its serial, the signer its issuer). Installed next to the real `kernel-core` and `kernel-modules-core`, `modprobe` resolves `cachefiles` to ours, and to AlmaLinux's again without our package. |
 | [publish.sh](../scripts/publish.sh) | Every signature kmod-sign makes is verified against `keys/` before use. Every package in the releases carries a valid signature by our key before the site is built from it. |
 
@@ -211,11 +211,15 @@ check that:
   installed
 - the package does not install beside `kmod-cachefiles`
 - the package's source RPM builds the same package again, with a change in
-  its tarball and a patch named in its spec, as the README shows
+  its tarball and a patch named in its spec, which installs over the
+  package with its `Release` raised, as the README shows
 - the signature check takes AlmaLinux's signature alone: EPEL's, which the
   machine trusts, is refused, and so is an unsigned package; and `build.sh`
   refuses an unsigned source RPM of the kernel's name served as
-  `baseos-source`
+  `baseos-source`, and another of AlmaLinux's signed source RPMs that
+  `baseos-source`'s metadata names the kernel's
+- a refusal is the last line `build.sh` printed: a build that went on would
+  print more
 - without `baseos-source`, and with the kernels excluded in `dnf.conf`, the
   source comes from the vault
 - an upgrade of the package, with dnf reaching no repository, builds the
@@ -226,10 +230,9 @@ The `vm` job requires the specs' pass for merging; publish does not wait
 for them. A failure says that users of `cachefiles-dkms` get AlmaLinux's
 module for that kernel, which needs a fix. No spec shows that `build.sh`
 reads the signature check's result in any locale (the container has no
-translations of rpm's output), that it refuses an AlmaLinux-signed source
-RPM of another name (dnf serves a package by the name in its header), or
-that `git apply` ignores a repository above the tree (no AlmaLinux patch of
-these kernels changes `fs/cachefiles`).
+translations of rpm's output), or that `git apply` ignores a repository
+above the tree (no AlmaLinux patch of these kernels changes
+`fs/cachefiles`).
 
 ## Running it locally
 

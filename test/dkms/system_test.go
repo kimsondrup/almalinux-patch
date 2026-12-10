@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -89,12 +90,6 @@ func fileDigests(ctx context.Context, rpm string) map[string]string {
 	return digests
 }
 
-// fileIn returns the content of a file a package holds.
-func fileIn(ctx context.Context, rpm, file string) string {
-	GinkgoHelper()
-	return run(ctx, "sh", "-c", `rpm2cpio "$1" | cpio -i --quiet --to-stdout ".$2"`, "sh", rpm, file)
-}
-
 // dkmsStatus returns what dkms says of the cachefiles module.
 func dkmsStatus(ctx context.Context) string {
 	GinkgoHelper()
@@ -148,19 +143,29 @@ build.sh's log:
 	}
 }
 
-// refusedBuild has dkms build the module of the package under test for the
-// kernel again, which must fail, and returns the lines build.sh's die
-// printed: one, the refusal, when build.sh stops there.
-func refusedBuild(ctx context.Context) []string {
+// expectRefusal runs a build that must fail, and expects build.sh to have
+// died for reason: one refusal, and the last line it printed, which dkms
+// follows with a blank line and the exit code. A build that went on past a
+// refusal would print more, an error of a command or another refusal.
+func expectRefusal(ctx context.Context, reason string) {
 	GinkgoHelper()
 	fails(ctx, "dkms", "build", "--force", "-m", "cachefiles", "-v", version, "-k", kernel)
+	log := failedLog(version)
+	lines := strings.Split(log, "\n")
+	end := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "# exit code:") })
+	Expect(end).To(BeNumerically(">", 0), "no exit code in build.sh's log:\n%s", log)
+	printed := lines[:end]
+	for len(printed) > 0 && printed[len(printed)-1] == "" {
+		printed = printed[:len(printed)-1]
+	}
 	var errs []string
-	for _, line := range strings.Split(failedLog(version), "\n") {
+	for _, line := range printed {
 		if strings.HasPrefix(line, "ERROR: ") {
 			errs = append(errs, line)
 		}
 	}
-	return errs
+	Expect(errs).To(HaveExactElements(ContainSubstring(reason)), "build.sh's log:\n%s", log)
+	Expect(printed[len(printed)-1]).To(Equal(errs[0]), "build.sh went on after its refusal:\n%s", log)
 }
 
 // serial returns the serial number of a DER certificate in hex capitals,

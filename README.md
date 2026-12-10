@@ -100,8 +100,10 @@ sudo dnf install epel-release
 sudo dnf install cachefiles-dkms
 ```
 
-It does not install beside `kmod-cachefiles`: remove that first. What differs
-from the packages above:
+It does not install beside `kmod-cachefiles`, and builds nothing for a kernel
+whose `kmod-cachefiles-<kernel>` is installed: remove them first, with
+`sudo dnf remove 'kmod-cachefiles*'`, and install none of them beside it. What
+differs from the packages above:
 
 - **The source is downloaded when a kernel is installed**, from the machine's
   `baseos-source` repository (disabled in AlmaLinux's `.repo` files;
@@ -109,7 +111,7 @@ from the packages above:
   vault.almalinux.org, so the machine must reach one of them. The source of
   each kernel is kept, once proven, in `/var/cache/cachefiles-dkms`: a
   rebuild, or the upgrade of `cachefiles-dkms`, needs no network, and
-  proves it again.
+  proves it again; unless the upgrade keeps the source in a new form.
 - **Each kernel needs its `kernel-devel`.** dkms brings that of the newest
   kernel, and that kernel's `kernel-core` with it if it is missing. For a
   kernel the machine runs that is not the newest, install its own too, or
@@ -121,9 +123,10 @@ from the packages above:
 
 - **Nothing holds kernels back.** When the build fails (the source cannot be
   downloaded, the patch no longer applies, ...), the kernel keeps the module
-  it had: AlmaLinux's own, for a new kernel. dkms names the log of the
-  build, and `dkms status` shows no `installed` line for that kernel. To try
-  again: `sudo dkms autoinstall --kernelver <kernel>`.
+  it had: AlmaLinux's own for a new kernel, and after an upgrade of
+  `cachefiles-dkms`, which takes the old version's module out first. dkms
+  names the log of the build, and `dkms status` shows no `installed` line for
+  that kernel. To try again: `sudo dkms autoinstall --kernelver <kernel>`.
 - **Secure Boot trusts a key on the machine.** dkms signs the module with a key
   of its own, which it creates the first time, `/var/lib/dkms/mok.key`:
   unencrypted, and readable by root. Enroll its certificate instead of ours.
@@ -166,7 +169,9 @@ tar -czf cachefiles-<version>.tar.gz cachefiles-<version>
 
 or put a patch in `~/rpmbuild/SOURCES` and name it in the spec,
 `Patch1: mine.patch`: it applies to the tarball's `cachefiles-<version>/`
-with `-p1`. Then build and install it:
+with `-p1`. Raise the spec's `Release`, to `1.local` say: with ours, dnf
+takes your package for the one installed, and installs nothing. Then build
+and install it:
 
 ```sh
 rpmbuild -bb ~/rpmbuild/SPECS/cachefiles-dkms.spec
