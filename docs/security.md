@@ -44,9 +44,9 @@ Only these can make the signer sign:
    environment for the package key. `main` only changes through pull
    requests, with signed commits, no force push, no deletion and nobody
    exempt ([ruleset](../.github/rulesets/main.json)). The ruleset also
-   requires the `go`, `el9` and `lint` checks and the VM test (`vm`), but a
-   pull request's checks run its own workflow files, so they catch mistakes,
-   not a change made to pass them.
+   requires the `go`, `el9` and `lint` checks and the VM test with the dkms
+   specs (`vm`), but a pull request's checks run its own workflow files, so
+   they catch mistakes, not a change made to pass them.
 2. **The Scaleway account.** Whoever can deploy the signer can make it sign
    anything. That is why no deploy credential is in GitHub: the redeployer
    holds the only one, on Scaleway, and it only deploys releases signed with
@@ -123,7 +123,9 @@ no module of ours. It trusts:
 - **AlmaLinux**, whose signature on each kernel source RPM
   [build.sh](../dkms/build.sh) checks against AlmaLinux's keys alone. The
   `srcversion` comparison after it checks the reconstruction, not the source:
-  `srcversion` is an MD4 sum, so it catches a mistake, not a forgery.
+  `srcversion` is an MD4 sum, so it catches a mistake, not a forgery. The
+  source it keeps for later builds, in `/var/cache/cachefiles-dkms`, is
+  writable by root alone, who can change the module anyway.
 - **dkms and its key**, from EPEL. dkms signs the module with
   `/var/lib/dkms/mok.key`, which it creates unencrypted and readable by root,
   and the MOK the user enrolls trusts it. Whoever is root on the machine can

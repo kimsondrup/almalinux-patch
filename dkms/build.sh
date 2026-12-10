@@ -13,13 +13,15 @@
 #  3. build that unpatched and compare its srcversion with the kernel's own
 #     cachefiles.ko, which is where the kernel's package put it until dkms
 #     installs ours: dkms then keeps it in its tree, and puts it back when
-#     ours goes
+#     ours goes; and keep the source, proven, in /var/cache/cachefiles-dkms
 #  4. apply our patches and build fs/cachefiles/cachefiles.ko
 #
-# Steps 2 to 4 are those scripts/make-srpm.sh runs for the binary packages
-# (cachefiles-source.sh). When a step fails, the kernel keeps AlmaLinux's
-# own module; dkms says so, and keeps what this printed in make.log in its
-# build directory.
+# A later build for the kernel, a rebuild or the package's upgrade, takes
+# the source from that cache instead of steps 1 and 2, and needs no network;
+# step 3 proves it again. Steps 2 to 4 are those scripts/make-srpm.sh runs
+# for the binary packages (cachefiles-source.sh). When a step fails, the
+# kernel keeps AlmaLinux's own module, and dkms names the log that holds
+# what this printed, which the module's next build replaces.
 #
 # Usage: build.sh <kernel> <kernel build directory> <dkms tree>
 #   e.g. build.sh 5.14.0-741.33.1.el9_9.x86_64 /lib/modules/5.14.0-741.33.1.el9_9.x86_64/build /var/lib/dkms
@@ -46,23 +48,34 @@ fi
 work=$(mktemp -d -p /var/tmp cachefiles-dkms.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 
-# --- 1. the kernel's source RPM ----------------------------------------------
-srpm=kernel-$kver.src.rpm
-log "Downloading $srpm"
-if ! dnf -q --disablerepo='*' --enablerepo=baseos-source download --source --destdir "$work" "kernel-$kver" >&2; then
-  vault=https://vault.almalinux.org/$minor/BaseOS/Source/
-  log "Not in baseos-source; downloading it from $vault"
-  dnf -q --disablerepo='*' --repofrompath="cachefiles-vault,$vault" --enablerepo=cachefiles-vault \
-    download --source --destdir "$work" "kernel-$kver" >&2 || die "cannot download $srpm"
-fi
-[[ -f $work/$srpm ]] || die "dnf did not download $srpm"
-check_alma_signature "$work/$srpm"
-unpack_kernel_srpm "$work/$srpm" "$work/srpm"
-rm "$work/$srpm"
+cache_root=/var/cache/cachefiles-dkms
+cache=$cache_root/$kernel
+# Taken out of the cache, and put back only once step 3 has proven it, so a
+# cached source that fails the comparison is not used again.
+if [[ -d $cache ]] && mv -T "$cache" "$work/tree"; then
+  log "AlmaLinux's fs/cachefiles of $kver from $cache, which an earlier build kept"
+else
+  # --- 1. the kernel's source RPM --------------------------------------------
+  # Kernels excluded from upgrades (exclude= in dnf.conf) are excluded from
+  # downloads as well.
+  srpm=kernel-$kver.src.rpm
+  log "Downloading $srpm"
+  if ! dnf -q --disableexcludes=all --disablerepo='*' --enablerepo=baseos-source \
+    download --source --destdir "$work" "kernel-$kver" >&2; then
+    vault=https://vault.almalinux.org/$minor/BaseOS/Source/
+    log "Not in baseos-source; downloading it from $vault"
+    dnf -q --disableexcludes=all --disablerepo='*' --repofrompath="cachefiles-vault,$vault" --enablerepo=cachefiles-vault \
+      download --source --destdir "$work" "kernel-$kver" >&2 || die "cannot download $srpm"
+  fi
+  [[ -f $work/$srpm ]] || die "dnf did not download $srpm"
+  check_alma_signature "$work/$srpm"
+  unpack_kernel_srpm "$work/$srpm" "$work/srpm"
+  rm "$work/$srpm"
 
-# --- 2. fs/cachefiles as AlmaLinux built it ----------------------------------
-alma_cachefiles "$work/srpm" "$arch" "$work/tree"
-rm -rf "$work/srpm"
+  # --- 2. fs/cachefiles as AlmaLinux built it --------------------------------
+  alma_cachefiles "$work/srpm" "$arch" "$work/tree"
+  rm -rf "$work/srpm"
+fi
 
 # --- 3. the source of the kernel's own module? ---------------------------------
 ko='cachefiles.ko?(.xz|.gz|.zst)'
@@ -70,6 +83,22 @@ ko='cachefiles.ko?(.xz|.gz|.zst)'
 alma=(/lib/modules/"$kernel"/kernel/fs/cachefiles/$ko "$dkms_tree/cachefiles/original_module/$kernel/$arch"/$ko)
 [[ ${#alma[@]} -gt 0 ]] || die "found AlmaLinux's cachefiles.ko of kernel $kernel neither in /lib/modules/$kernel/kernel/fs/cachefiles nor in $dkms_tree/cachefiles/original_module"
 prove_alma_source "$work/tree" "$kdir" "${alma[0]}"
+
+# The caches of kernels no longer installed go; this kernel's is replaced
+# whole, so a build that stops halfway leaves none.
+keep_source() {
+  local d
+  for d in "$cache_root"/*/; do
+    d=${d%/}
+    [[ -d /lib/modules/${d##*/}/kernel ]] || rm -rf "$d"
+  done
+  mkdir -p "$cache_root" && rm -rf "$cache.new" && cp -a "$work/tree" "$cache.new" && mv -T "$cache.new" "$cache"
+}
+if keep_source; then
+  log "Kept the source in $cache for the next build"
+else
+  log "Could not keep the source in $cache: the next build downloads it again"
+fi
 
 # --- 4. our patches, and the module ----------------------------------------------
 pdir=$(patch_dir_in "$here" "$kver")

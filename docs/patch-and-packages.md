@@ -169,8 +169,14 @@ each kernel installed later, through its kernel-install hook. For one kernel,
    machine, EPEL's and ours among them;
 3. takes `fs/cachefiles` as AlmaLinux built it, builds it unpatched and
    compares its `srcversion` with the kernel's own module, as make-srpm.sh
-   does;
+   does, and keeps the source, proven, in
+   `/var/cache/cachefiles-dkms/<kernel>/`;
 4. applies the patches of the kernel's release and builds the module.
+
+A later build for the same kernel takes the kept source instead of steps 1
+and 2, and needs no network; step 3 proves it again, and a source that
+fails is not kept. A build drops the source kept for kernels no longer
+installed, and removing the package drops it all.
 
 dkms then signs the module with its own key, `/var/lib/dkms/mok.key`, which
 it creates the first time, and installs it as
@@ -185,12 +191,16 @@ The package's `%posttrans` adds the version to dkms and installs the module
 for each installed kernel: it runs after every package of the transaction is
 in, `kernel-devel` among them. Its `%preun` removes the version from every
 kernel, on an upgrade too: the new version's `%posttrans` runs after it and
-installs its own.
+builds its own from the kept source. EPEL's dkms rebuilds the initramfs of
+every kernel after each `dkms install` and `dkms remove`
+(`post_transaction` in its configuration), so an upgrade does that once per
+kernel and once more.
 
 Nothing holds kernels back for the dkms package: the plugin cannot know
 before a kernel is installed whether its build will succeed. When it fails,
-the kernel keeps AlmaLinux's module, and `dkms status` and the log in
-`/var/lib/dkms/cachefiles/` say why.
+the kernel keeps AlmaLinux's module. dkms names the log of the build, which
+the module's next build replaces, and nothing tries again by itself:
+`dkms autoinstall --kernelver <kernel>` does.
 
 ## Limits
 

@@ -326,12 +326,14 @@ jobs:
   # The cachefiles-dkms package of this commit, for each kernel the VM test
   # boots: on AlmaLinux 9, dkms builds the module from AlmaLinux's source,
   # and it must have the srcversion of this run's binary package; and the
-  # package installs, upgrades and goes again (test/dkms). It decides
-  # nothing that is published: a failure says that dkms does not build the
-  # module for that kernel on users' machines.
+  # package installs, upgrades and goes again (test/dkms). A failure says
+  # that dkms does not build the module for that kernel on users' machines.
+  # Its result goes into the vm job's, which the ruleset requires, so a pull
+  # request that breaks the package does not merge; publish does not wait
+  # for it. Under act it is skipped, as the VM test is.
   dkms:
     needs: [plan, tools, rpm]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && needs.plan.outputs.vmtest != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && needs.plan.outputs.vmtest != '[]' && github.actor != 'nektos/act' }}
     name: dkms ${{ matrix.kver }}
     strategy:
       fail-fast: false
@@ -369,20 +371,22 @@ jobs:
           DKMS_RPM=$rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=$KVER.x86_64 \
             KMOD_RPM="$(echo kmod-rpm/kmod-cachefiles-"$KVER".x86_64-*.rpm)" tools/dkms.test -ginkgo.v
 
-  # The VM test's one result, for the main ruleset to require: the vmtest
-  # jobs carry their kernel in their names. It passes when every kernel
-  # planned for the VM test passed it, or none was planned; a pull request
-  # always plans one. always(): a skipped job would count as passed.
+  # The one result of the VM test and the dkms specs, for the main ruleset
+  # to require: their jobs carry their kernel in their names. It passes when
+  # every kernel planned for the VM test passed both, or none was planned; a
+  # pull request always plans one. always(): a skipped job would count as
+  # passed.
   vm:
-    needs: [plan, vmtest]
+    needs: [plan, vmtest, dkms]
     if: ${{ always() && github.actor != 'nektos/act' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Every kernel planned for the VM test passed it
+      - name: Every kernel planned for the VM test passed it and the dkms specs
         env:
           PLAN: ${{ needs.plan.result }}
           VMTEST: ${{ needs.plan.outputs.vmtest }}
           RESULT: ${{ needs.vmtest.result }}
+          DKMS: ${{ needs.dkms.result }}
         run: |
           if [ "$PLAN" != success ]; then
             echo "::error::the plan job did not succeed: $PLAN"
@@ -394,6 +398,10 @@ jobs:
           fi
           if [ "$RESULT" != success ]; then
             echo "::error::the VM test of $VMTEST: $RESULT"
+            exit 1
+          fi
+          if [ "$DKMS" != success ]; then
+            echo "::error::the dkms specs of $VMTEST: $DKMS"
             exit 1
           fi
 

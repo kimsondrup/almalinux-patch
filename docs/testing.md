@@ -130,7 +130,8 @@ passed when it was released.
 
 Every pull request, Renovate's included, builds the module of the newest
 kernel of each AlmaLinux release and boots it here, and the ruleset requires
-the result (`build.yml`'s `vm` job) for merging.
+the result (`build.yml`'s `vm` job, which holds the
+[dkms specs'](#the-dkms-specs) as well) for merging.
 
 ```mermaid
 sequenceDiagram
@@ -193,21 +194,31 @@ check that:
 
 - dkms builds the module when the kernel is installed, from AlmaLinux's
   source RPM with its signature checked, and after the `srcversion`
-  comparison; modprobe then resolves `cachefiles` to it
+  comparison; modprobe then resolves `cachefiles` to it, and `build.sh`
+  keeps the source
 - the module has the binary package's `srcversion`, which AlmaLinux's own
   does not have: the same source, patched
 - dkms signed it with its own key, `/var/lib/dkms/mok.pub`
-- the signature check of `build.sh` takes AlmaLinux's signature alone, not
-  EPEL's or ours, though the machine trusts both
-- `build.sh` builds nothing for a kernel with the binary package installed,
-  and nothing when AlmaLinux's module is not the source's
-- without `baseos-source`, the source comes from the vault
-- an upgrade of the package builds the module again, and removing it gives
-  the kernel AlmaLinux's module back
+- a rebuild takes the source kept, with dnf reaching no repository, and the
+  source kept for a kernel no longer installed goes
+- `build.sh` builds nothing when AlmaLinux's module is not the source's, and
+  then keeps no source; and nothing for a kernel with the binary package
+  installed
+- the signature check takes AlmaLinux's signature alone: EPEL's, which the
+  machine trusts, is refused, and so is an unsigned package; and `build.sh`
+  refuses an unsigned source RPM of the kernel's name served as
+  `baseos-source`
+- without `baseos-source`, and with the kernels excluded in `dnf.conf`, the
+  source comes from the vault
+- an upgrade of the package, with dnf reaching no repository, builds the
+  module again from the source kept; and removing the package gives the
+  kernel AlmaLinux's module back and leaves no source behind
 
-The job gates nothing: the dkms package is published whatever it says. A
-failure says that users of `cachefiles-dkms` get AlmaLinux's module for that
-kernel, which needs a fix.
+The `vm` job requires the specs' pass for merging; publish does not wait
+for them. A failure says that users of `cachefiles-dkms` get AlmaLinux's
+module for that kernel, which needs a fix. The translations of rpm's output
+are not installed in the container, so the specs cannot show that
+`build.sh` reads the signature check's result in any locale.
 
 ## Running it locally
 

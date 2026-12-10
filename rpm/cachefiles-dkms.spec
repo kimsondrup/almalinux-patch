@@ -47,10 +47,10 @@ cp -a . %{buildroot}%{_usrsrc}/cachefiles-%{version}
 %files
 %{_usrsrc}/cachefiles-%{version}
 
+%posttrans
 # After every package of the transaction is in, kernel-devel among them:
 # build the module for each installed kernel. dkms builds it for the
 # kernels installed later itself (dkms.conf: AUTOINSTALL).
-%posttrans
 if [ -z "$(dkms status -m cachefiles -v %{version})" ]; then
     dkms add -m cachefiles -v %{version} || :
 fi
@@ -59,7 +59,14 @@ for dir in /lib/modules/*/; do
     dkms install -m cachefiles -v %{version} -k "$(basename "$dir")" || :
 done
 
-# Take this version's module out of every kernel, on an upgrade too: the
-# new version's %posttrans, which runs after this, installs its own.
 %preun
+# Take this version's module out of every kernel, on an upgrade too: the
+# new version's posttrans, which runs after this, builds its own from the
+# source build.sh kept, without the network.
 dkms remove -m cachefiles -v %{version} --all || :
+
+%postun
+# The source build.sh keeps, once the package is gone, and not on an upgrade.
+if [ "$1" -eq 0 ]; then
+    rm -rf /var/cache/cachefiles-dkms
+fi

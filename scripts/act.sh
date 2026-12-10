@@ -10,8 +10,9 @@
 # The publish job then builds the repository from the packages it has just
 # built and leaves GitHub releases and Pages alone; the site is saved as the
 # "site" artifact under $ACT_ARTIFACTS (default /tmp/act-artifacts). The
-# deploy and vmtest jobs are skipped. Everything is signed with throwaway
-# keys (scripts/ci-signing.sh). More act flags can follow the two arguments.
+# deploy, vmtest and dkms jobs are skipped. Everything is signed with
+# throwaway keys (scripts/ci-signing.sh). More act flags can follow the two
+# arguments.
 #
 # act 0.2.99's artifact server rejects artifact actions newer than v4
 # (nektos/act#6022), so this runs a copy of the workflow that uses the v4

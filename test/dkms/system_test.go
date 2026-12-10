@@ -70,7 +70,7 @@ func srcversion(ctx context.Context, module string) string {
 func moduleIn(ctx context.Context, rpm string) string {
 	GinkgoHelper()
 	dir := GinkgoT().TempDir()
-	run(ctx, "sh", "-c", `cd "$1" && rpm2cpio "$2" | cpio -idm --quiet '*/cachefiles.ko'`, "sh", dir, rpm)
+	run(ctx, "sh", "-c", `rpm2cpio "$2" | (cd "$1" && cpio -idm --quiet '*/cachefiles.ko')`, "sh", dir, rpm)
 	matches, err := filepath.Glob(filepath.Join(dir, "lib/modules/*/extra/cachefiles/cachefiles.ko"))
 	Expect(err).NotTo(HaveOccurred())
 	Expect(matches).To(HaveLen(1), "cachefiles.ko in %s", rpm)
@@ -90,7 +90,8 @@ func installedStatus(version string) string {
 }
 
 // builtLog returns the build log dkms keeps of the last successful build of
-// a version for the kernel, failedLog that of a build that failed.
+// a version for the kernel, failedLog that of a build that failed: what
+// build.sh printed.
 func builtLog(version string) string {
 	GinkgoHelper()
 	return readFile(filepath.Join("/var/lib/dkms/cachefiles", version, kernel, arch, "log/make.log"))
@@ -98,7 +99,40 @@ func builtLog(version string) string {
 
 func failedLog(version string) string {
 	GinkgoHelper()
-	return readFile(filepath.Join("/var/lib/dkms/cachefiles", version, "build/make.log"))
+	return readFile(failedLogPath(version))
+}
+
+func failedLogPath(version string) string {
+	return filepath.Join("/var/lib/dkms/cachefiles", version, "build/make.log")
+}
+
+// build has dkms build the module of the package under test for the kernel
+// again, and fails the spec with build.sh's log if the build fails.
+func build(ctx context.Context) {
+	GinkgoHelper()
+	out, errOut, err := command(ctx, "dkms", "build", "--force", "-m", "cachefiles", "-v", version, "-k", kernel)
+	if err != nil {
+		log, _ := os.ReadFile(failedLogPath(version))
+		Fail(fmt.Sprintf(`dkms build: %v
+%s%s
+build.sh's log:
+%s`, err, out, errOut, log))
+	}
+}
+
+// refusedBuild has dkms build the module of the package under test for the
+// kernel again, which must fail, and returns the lines build.sh's die
+// printed: one, the refusal, when build.sh stops there.
+func refusedBuild(ctx context.Context) []string {
+	GinkgoHelper()
+	fails(ctx, "dkms", "build", "--force", "-m", "cachefiles", "-v", version, "-k", kernel)
+	var errs []string
+	for _, line := range strings.Split(failedLog(version), "\n") {
+		if strings.HasPrefix(line, "ERROR: ") {
+			errs = append(errs, line)
+		}
+	}
+	return errs
 }
 
 // serial returns the serial number of a DER certificate in hex capitals,

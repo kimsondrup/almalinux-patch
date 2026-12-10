@@ -39,9 +39,10 @@ patch_dir_in() { # top kver
 check_alma_signature() { # rpm
   local db out
   db=$(mktemp -d)
-  rpmdb --dbpath "$db" --initdb
-  rpmkeys --dbpath "$db" --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux*
-  out=$(rpmkeys --dbpath "$db" --checksig "$1" 2>&1) || true
+  # in English whatever the locale: the result is read from the text
+  out=$({ rpmdb --dbpath "$db" --initdb &&
+    rpmkeys --dbpath "$db" --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux* &&
+    LC_ALL=C rpmkeys --dbpath "$db" --checksig "$1"; } 2>&1) || true
   rm -rf "$db"
   # an unsigned package passes the digest check alone: "digests OK"
   [[ $out == *": digests signatures OK" ]] || die "$1 is not signed by AlmaLinux: $out"
@@ -107,11 +108,13 @@ decompress() { # patch file -> stdout
 # Dies unless the unpatched fs/cachefiles in tree, built against a kernel's
 # build directory, has the srcversion of AlmaLinux's cachefiles.ko for that
 # kernel. With CONFIG_MODULE_SRCVERSION_ALL the srcversion is a hash of the
-# module's source files, so equal srcversions mean equal sources.
+# module's source files, so equal srcversions mean equal sources. It builds
+# a copy beside tree, <tree>.unpatched, so the caller's clean-up of tree's
+# directory takes it too when the build fails.
 prove_alma_source() { # tree kernel-build-dir alma-module
-  local verify want got
+  local verify=$1.unpatched want got
   want=$(modinfo -F srcversion "$3")
-  verify=$(mktemp -d)
+  mkdir "$verify"
   cp -a "$1/fs/cachefiles/." "$verify/"
   log "Building the unpatched module to compare it with AlmaLinux's"
   make -s -C "$2" M="$verify" modules >&2

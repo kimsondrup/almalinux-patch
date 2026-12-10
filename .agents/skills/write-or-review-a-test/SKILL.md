@@ -1,6 +1,6 @@
 ---
 name: write-or-review-a-test
-description: Write or review a test in this repository — a Go unit test in signing/ or test/hygiene/, or a Ginkgo spec in signing/test/el9/ or test/vm/ — and decide whether it is evidence. Name the change that would fail it, prove that with a mutation, check that a failure names its cause, and write the finding. Use when adding or changing any *_test.go, and when reviewing a pull request that does.
+description: Write or review a test in this repository — a Go unit test in signing/ or test/hygiene/, or a Ginkgo spec in signing/test/el9/, test/vm/ or test/dkms/ — and decide whether it is evidence. Name the change that would fail it, prove that with a mutation, check that a failure names its cause, and write the finding. Use when adding or changing any *_test.go, and when reviewing a pull request that does.
 ---
 
 # Write or review a test
@@ -13,7 +13,7 @@ This file is the part that holds for every kind. Then read the one file for
 the kind in front of you:
 
 - a Go unit test, in `signing/` or `test/hygiene/`: [`go.md`](go.md)
-- a Ginkgo spec in `signing/test/el9/` or `test/vm/`: [`ginkgo.md`](ginkgo.md)
+- a Ginkgo spec in `signing/test/el9/`, `test/vm/` or `test/dkms/`: [`ginkgo.md`](ginkgo.md)
 
 ## The core, for every kind
 
@@ -72,9 +72,10 @@ header, and [`AGENTS.md`](../../../AGENTS.md) says which checks a request means.
   `el9` job, from the binary `go test -c` compiles; `go vet -tags el9` in the
   `go` job compiles it, so it cannot stop compiling unnoticed. A file tagged
   `vm` runs only in `build.yml`'s vmtest job, inside the VM
-  `scripts/vm-test.sh` boots; the checks workflow only vets it.
-- **The el9 specs run locally only in a container**, and the VM specs only
-  in that VM, as [`docs/testing.md`](../../../docs/testing.md#running-it-locally)
+  `scripts/vm-test.sh` boots, and one tagged `dkms` only in its dkms job, in
+  an `almalinux:9` container; the checks workflow only vets them.
+- **The el9 and dkms specs run locally only in a container**, and the VM
+  specs only in that VM, as [`docs/testing.md`](../../../docs/testing.md#running-it-locally)
   shows; the VM needs a built package, and AGENTS.md says to run it only
   when asked. A spec you write may run first in CI. Say so, and never report
   it as run.

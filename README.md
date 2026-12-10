@@ -105,13 +105,24 @@ from the packages above:
 
 - **The source is downloaded when a kernel is installed**, from the machine's
   `baseos-source` repository (disabled in AlmaLinux's `.repo` files; dkms
-  enables it for that download alone), or else from vault.almalinux.org. The
-  machine must reach one of them, and needs a compiler and `kernel-devel`,
-  which dkms brings.
+  enables it for that download alone), or else from vault.almalinux.org, so
+  the machine must reach one of them. The source of each kernel is kept, once
+  proven, in `/var/cache/cachefiles-dkms`: a rebuild, or the upgrade of
+  `cachefiles-dkms`, needs no network, and proves it again.
+- **Each kernel needs its `kernel-devel`.** dkms brings that of the newest
+  kernel, and that kernel's `kernel-core` with it if it is missing. For a
+  kernel the machine runs that is not the newest, install its own too, or
+  upgrade and reboot into the newest kernel before installing:
+
+  ```sh
+  sudo dnf install "kernel-devel-$(uname -r)"
+  ```
+
 - **Nothing holds kernels back.** When the build fails (the source cannot be
   downloaded, the patch no longer applies, ...), the kernel boots with
-  AlmaLinux's own module. `dkms status` says so, and the log is in
-  `/var/lib/dkms/cachefiles/`.
+  AlmaLinux's own module. dkms names the log of the build, and `dkms status`
+  shows no `installed` line for that kernel. To try again:
+  `sudo dkms autoinstall --kernelver <kernel>`.
 - **Secure Boot trusts a key on the machine.** dkms signs the module with a key
   of its own, which it creates the first time, `/var/lib/dkms/mok.key`:
   unencrypted, and readable by root. Enroll its certificate instead of ours.

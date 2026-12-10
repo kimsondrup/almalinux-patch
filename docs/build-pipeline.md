@@ -10,9 +10,9 @@ container (see [Testing](testing.md#running-it-locally)).
 | Event | Builds | Signs with | Publishes |
 |---|---|---|---|
 | Schedule (`on.schedule` in build.yml) | Kernels in [config.env](../config.env) that have no release with every architecture yet | Key Manager, through the signer | New builds, and always the site |
-| Push to `main` changing `patches/`, `rpm/`, `scripts/`, `keys/`, `config.env` or the workflow | The same | Key Manager | New builds, and always the site |
+| Push to `main` changing `patches/`, `rpm/`, `scripts/`, `dkms/`, `keys/`, `config.env` or the workflow | The same | Key Manager | New builds, and always the site |
 | Manual (`gh workflow run build.yml -f kernels=... -f arches=...`) | The given kernels and architectures, or as scheduled | Key Manager | As for a push |
-| Every pull request, without a path filter | The newest kernel of each AlmaLinux release, so each set of patches is built, x86_64, even if already released, and their VM tests, which the ruleset requires for merging (the `vm` job) | Throwaway keys made in the run | Nothing |
+| Every pull request, without a path filter | The newest kernel of each AlmaLinux release, so each set of patches is built, x86_64, even if already released, and their VM tests and dkms specs, which the ruleset requires for merging (the `vm` job) | Throwaway keys made in the run | Nothing |
 
 Runs that publish share one concurrency group, so two never publish at
 once. A pull request's run is cancelled by a newer push to it.
@@ -53,8 +53,8 @@ flowchart LR
 | sign | Ubuntu, no container | Signs each module whose two builds are byte for byte the same through `kmod-sign module`, and no other. Builds nothing. | [sign-modules.sh](../scripts/sign-modules.sh), [ci-signing.sh](../scripts/ci-signing.sh) |
 | rpm | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module once more, without an OIDC token; `kmod-sign apply` puts the signed module in its place only if it is this build's module; checks vermagic and signature, installs the package next to the real kernel packages and checks which module modprobe resolves. | [build-rpm.sh](../scripts/build-rpm.sh) (`KMOD_SIGNED_MODULE`) |
 | vmtest | Ubuntu with KVM | For each kernel whose x86_64 package this run built: boots the kernel with it in an AlmaLinux VM with Secure Boot on, and runs the VM specs there, the patch's among them. Records a pass marker. | [vm-test.sh](../scripts/vm-test.sh), [vm-guest.sh](../scripts/vm-guest.sh) |
-| dkms | `almalinux:9` | For each kernel the VM test boots: builds `cachefiles-dkms` from the commit, installs it and the kernel, and runs the dkms specs. Gates nothing. | [build-dkms.sh](../scripts/build-dkms.sh) |
-| vm | Ubuntu | The VM test's one result, for the ruleset to require: passes if every kernel planned for the VM test passed it, or none was planned. | |
+| dkms | `almalinux:9` | For each kernel the VM test boots: builds `cachefiles-dkms` from the commit, installs it and the kernel, and runs the dkms specs. Publish does not wait for it. | [build-dkms.sh](../scripts/build-dkms.sh) |
+| vm | Ubuntu | The one result of the VM test and the dkms specs, for the ruleset to require: passes if every kernel planned for the VM test passed both, or none was planned. | |
 | publish | `almalinux:9`, environment `publish` | Drops kernels without a VM pass, signs packages, uploads releases, regenerates the repository and signs its repodata. | [publish.sh](../scripts/publish.sh) |
 | deploy | Ubuntu | Deploys the site to GitHub Pages, if it changed. | |
 

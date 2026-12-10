@@ -77,3 +77,22 @@ changes it: it loads modules, starts services and mounts file systems.
   place of `ours`: it must fail on the denials.
 - **The expectations come from the kernel**: fscache's counters, NFS's
   `mountstats` and auditd's log, never from our code.
+
+## The dkms specs
+
+[`test/dkms`](../../../test/dkms/doc.go) runs as root in a fresh
+`almalinux:9` container and changes it: it installs the package, a kernel
+and dkms, and downloads the kernel's source RPM.
+
+- **The specs are `Ordered`**, each from the state the one before left,
+  which the `Describe`'s comment says; a spec that needs another state for
+  its own sake sets it, and puts back what it changed with `replaceFile`.
+- **A refusal is asserted by the message `build.sh` dies with**, read from
+  the log dkms names, never by a failing `dkms build` alone: dkms fails the
+  same way whatever stopped the build.
+- **The expectations come from AlmaLinux and the binary package**: the
+  kernel's own module's `srcversion`, our published module's, and dkms's
+  certificate, never from `build.sh`.
+- **The mutation runs on a copy of the checkout**, history included, which
+  the specs build the package from, mounted into the container as
+  [`docs/testing.md`](../../../docs/testing.md#running-it-locally) shows.
