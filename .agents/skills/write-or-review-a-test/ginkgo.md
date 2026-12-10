@@ -90,9 +90,10 @@ and dkms, and downloads the kernel's source RPM.
 - **A refusal is asserted by the message `build.sh` dies with**, read from
   the log dkms names, never by a failing `dkms build` alone: dkms fails the
   same way whatever stopped the build.
-- **The expectations come from AlmaLinux and the binary package**: the
-  kernel's own module's `srcversion`, our published module's, and dkms's
-  certificate, never from `build.sh`.
+- **The expectations come from AlmaLinux, dnf and the binary package**: the
+  kernel's own module's `srcversion`, that of the run's binary package's
+  module, what `baseos-source` carries, and dkms's certificate, never from
+  `build.sh`.
 - **The mutation runs on a copy of the checkout**, history included, which
   the specs build the package from, mounted into the container as
   [`docs/testing.md`](../../../docs/testing.md#running-it-locally) shows.

@@ -12,7 +12,7 @@ the document for the part you change. This file is only how to work here.
 | asked for | run | why |
 |---|---|---|
 | "the Go tests", "the unit tests" | the `go` job's commands, below | the unit tests plus the checks that cost nothing beside them |
-| "run the tests", "is this done" | the `go` job's commands, the hygiene checks, `shellcheck scripts/*.sh dkms/*.sh` and `actionlint`; the el9 specs too when `kmod-sign` or `internal/modsign`/`internal/pgp` changed; the dkms specs too when `dkms/`, `scripts/cachefiles-source.sh`, `scripts/build-dkms.sh`, `rpm/cachefiles-dkms.spec` or `test/dkms` changed | what the `checks` workflow requires for merging; the dkms specs run in `build.yml` |
+| "run the tests", "is this done" | the `go` job's commands, the hygiene checks, `shellcheck scripts/*.sh dkms/*.sh` and `actionlint`; the el9 specs too when `kmod-sign` or `internal/modsign`/`internal/pgp` changed; the dkms specs too when `dkms/`, `patches/`, `scripts/cachefiles-source.sh`, `scripts/build-dkms.sh`, `rpm/cachefiles-dkms.spec` or `test/dkms` changed | what the `checks` workflow requires for merging; the dkms specs run in `build.yml` |
 | a build, "does the pipeline work" | `scripts/act.sh` | **only when asked for by name**: it downloads and builds kernels |
 | the Secure Boot VM test | `scripts/vm-test.sh` | **only when asked for by name**: it boots a VM (slowly without KVM) and needs a built package and the compiled VM specs |
 

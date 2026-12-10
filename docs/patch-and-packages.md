@@ -166,17 +166,21 @@ each kernel installed later, through its kernel-install hook. For one kernel,
    kernels;
 2. checks AlmaLinux's signature against AlmaLinux's keys alone, in an rpm
    database of its own: the system's holds every key imported on the
-   machine, EPEL's and ours among them;
+   machine, EPEL's and ours among them; and that the package is
+   `kernel-<version>-<release>`, as a repository could serve any of
+   AlmaLinux's under that name;
 3. takes `fs/cachefiles` as AlmaLinux built it, builds it unpatched and
    compares its `srcversion` with the kernel's own module, as make-srpm.sh
    does, and keeps the source, proven, in
-   `/var/cache/cachefiles-dkms/<kernel>/`;
+   `/var/cache/cachefiles-dkms/<format>/<kernel>/`;
 4. applies the patches of the kernel's release and builds the module.
 
 A later build for the same kernel takes the kept source instead of steps 1
 and 2, and needs no network; step 3 proves it again, and a source that
-fails is not kept. A build drops the source kept for kernels no longer
-installed, and removing the package drops it all.
+fails the comparison is not kept, while any other failure leaves it. A build
+drops the sources kept for kernels no longer installed, and in another
+format (`build.sh`'s `cache_format`, which grows when what a source holds
+changes); removing the package drops them all.
 
 dkms then signs the module with its own key, `/var/lib/dkms/mok.key`, which
 it creates the first time, and installs it as

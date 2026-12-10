@@ -106,6 +106,16 @@ func failedLogPath(version string) string {
 	return filepath.Join("/var/lib/dkms/cachefiles", version, "build/make.log")
 }
 
+// lastFailedLog returns the log of a failed build of a version, if there is
+// one, for a failure message.
+func lastFailedLog(version string) string {
+	log, err := os.ReadFile(failedLogPath(version))
+	if err != nil {
+		return err.Error()
+	}
+	return string(log)
+}
+
 // build has dkms build the module of the package under test for the kernel
 // again, and fails the spec with build.sh's log if the build fails.
 func build(ctx context.Context) {

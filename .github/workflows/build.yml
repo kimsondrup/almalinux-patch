@@ -10,9 +10,9 @@ name: build
 # Every run redeploys the repository, even with nothing to build, so
 # changes to scripts/publish.sh, keys/, the kmod-cachefiles package
 # (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*) and the cachefiles-dkms
-# package (dkms/, rpm/cachefiles-dkms.spec) go out at once, and a site left
-# behind its releases (a failed deploy, a run that published nothing) is
-# made whole by the next scheduled run.
+# package (what scripts/lib.sh: dkms_version counts) go out at once, and a
+# site left behind its releases (a failed deploy, a run that published
+# nothing) is made whole by the next scheduled run.
 # Every pull request builds and tests the newest kernel for x86_64, signs
 # with throwaway keys and publishes nothing. It has no path filter, so the
 # main ruleset can require the vm job: no change, Renovate's included, merges
@@ -41,7 +41,7 @@ on:
         default: ''
   push:
     branches: [main]
-    paths: [patches/**, rpm/**, scripts/**, dkms/**, keys/**, config.env, .github/workflows/build.yml]
+    paths: [patches/**, rpm/**, scripts/**, dkms/**, keys/**, config.env, LICENSE, .github/workflows/build.yml]
   pull_request:
 
 permissions:
@@ -368,6 +368,8 @@ jobs:
           rpm=$(scripts/build-dkms.sh dkms-rpm)
           version=$(rpm -qp --qf '%{VERSION}' "$rpm")
           next=$(DKMS_VERSION=$((version + 1)) scripts/build-dkms.sh dkms-rpm)
+          # What building the package took, which the package must bring itself
+          dnf -y -q remove git-core rpm-build "$(rpm -q --whatprovides 'dnf-command(download)' --qf '%{NAME}')"
           DKMS_RPM=$rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=$KVER.x86_64 \
             KMOD_RPM="$(echo kmod-rpm/kmod-cachefiles-"$KVER".x86_64-*.rpm)" tools/dkms.test -ginkgo.v
 

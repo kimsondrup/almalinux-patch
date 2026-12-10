@@ -93,7 +93,10 @@ alma_cachefiles() { # srpm-dir arch tree
       die "cannot read AlmaLinux patch $name"
     if [[ -n $stats ]]; then
       log "AlmaLinux patch $name changes fs/cachefiles"
-      decompress "$file" | git -C "$tree" apply --include='fs/cachefiles/*' ||
+      # git looks for a repository in tree and its parents, and applies the
+      # patch to one it finds, such as a .git someone made in /var/tmp: in
+      # tree's alone
+      decompress "$file" | GIT_CEILING_DIRECTORIES=$(dirname "$tree") git -C "$tree" apply --include='fs/cachefiles/*' ||
         die "cannot apply AlmaLinux patch $name to fs/cachefiles"
     fi
   done
@@ -110,18 +113,21 @@ decompress() { # patch file -> stdout
 # kernel. With CONFIG_MODULE_SRCVERSION_ALL the srcversion is a hash of the
 # module's source files, so equal srcversions mean equal sources. It builds
 # a copy beside tree, <tree>.unpatched, so the caller's clean-up of tree's
-# directory takes it too when the build fails.
-prove_alma_source() { # tree kernel-build-dir alma-module
+# directory takes it too when the build fails. When the srcversions differ,
+# it removes the kept copy of tree the caller names, so it is not used again.
+prove_alma_source() { # tree kernel-build-dir alma-module [kept copy of tree]
   local verify=$1.unpatched want got
-  want=$(modinfo -F srcversion "$3")
+  want=$(modinfo -F srcversion "$3") || die "cannot read the srcversion of $3"
   mkdir "$verify"
   cp -a "$1/fs/cachefiles/." "$verify/"
   log "Building the unpatched module to compare it with AlmaLinux's"
   make -s -C "$2" M="$verify" modules >&2
   got=$(modinfo -F srcversion "$verify/cachefiles.ko")
   rm -rf "$verify"
-  [[ -n $want && $got == "$want" ]] ||
+  if [[ -z $want || $got != "$want" ]]; then
+    [[ -z ${4:-} ]] || rm -rf "$4"
     die "fs/cachefiles srcversion $got does not match AlmaLinux's cachefiles.ko ($want): the extracted source differs from what AlmaLinux built"
+  fi
   log "srcversion $got matches AlmaLinux's cachefiles.ko"
 }
 

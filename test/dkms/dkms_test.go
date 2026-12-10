@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ var (
 	next     string // nextRPM's version
 	ours     string // where dkms installs the module
 	kept     string // where dkms keeps AlmaLinux's module while ours is installed
-	cache    string // where build.sh keeps the kernel's source, proven
+	cache    string // where build.sh keeps the kernel's source, proven, as its log says
 	theirs   string // AlmaLinux's module's srcversion, set when it is kept
 	kernelRE = regexp.MustCompile(`^(([0-9.]+)-([0-9.]+\.el([0-9]+)_([0-9]+)))\.(x86_64|aarch64)$`)
 )
@@ -58,13 +59,18 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	Expect(m).NotTo(BeNil(), "KMOD_KERNEL %q is not an AlmaLinux 9 kernel as uname -r says it", kernel)
 	kver, arch, minor = m[1], m[6], m[4]+"."+m[5]
 	Expect(filepath.Join("/lib/modules", kernel)).NotTo(BeADirectory(), "the kernel is installed already: run in a fresh container")
+	// What build.sh needs and dkms does not bring, which the dkms job
+	// installs to build the package, then removes: the package must bring it.
+	for _, need := range []string{"rpm-build", "git-core", "dnf-command(download)"} {
+		out, _, err := command(ctx, "rpm", "-q", "--whatprovides", need)
+		Expect(err).To(HaveOccurred(), "the machine has %s already, so the specs cannot show that the package brings it: %s", need, out)
+	}
 	version = strings.TrimSpace(run(ctx, "rpm", "-qp", "--qf", "%{VERSION}", dkmsRPM))
 	next = strings.TrimSpace(run(ctx, "rpm", "-qp", "--qf", "%{VERSION}", nextRPM))
 	cmp := run(ctx, "rpm", "--eval", "%{lua:print(rpm.vercmp('"+next+"', '"+version+"'))}")
 	Expect(strings.TrimSpace(cmp)).To(Equal("1"), "DKMS_RPM_NEXT's version %s is not higher than DKMS_RPM's %s", next, version)
 	ours = filepath.Join("/lib/modules", kernel, "extra/cachefiles.ko.xz")
 	kept = filepath.Join("/var/lib/dkms/cachefiles/original_module", kernel, arch, "cachefiles.ko.xz")
-	cache = filepath.Join("/var/cache/cachefiles-dkms", kernel)
 })
 
 // The specs run in order on one machine, each from the state the one before
@@ -80,15 +86,26 @@ var _ = Describe("cachefiles-dkms", Ordered, func() {
 	})
 
 	It("builds the module from AlmaLinux's source when a kernel is installed", func(ctx SpecContext) {
+		// baseos-source carries the kernels of the newest release alone
+		query := run(ctx, "dnf", "-q", "--disablerepo=*", "--enablerepo=baseos-source", "repoquery", "--qf", "%{name}-%{version}-%{release}\n", "kernel-"+kver)
+		inBaseosSource := slices.Contains(strings.Fields(query), "kernel-"+kver)
 		installKernel(ctx)
-		Expect(dkmsStatus(ctx)).To(Equal(installedStatus(version)))
+		Expect(dkmsStatus(ctx)).To(Equal(installedStatus(version)), "build.sh's log of a failed build:\n%s", lastFailedLog(version))
 		Expect(kept).To(BeAnExistingFile(), "dkms did not keep AlmaLinux's module aside")
 		theirs = srcversion(ctx, kept)
 		log := builtLog(version)
+		if inBaseosSource {
+			Expect(log).NotTo(ContainSubstring("Not in baseos-source"), "baseos-source has kernel-%s, but the build did not take it from there", kver)
+		} else {
+			Expect(log).To(ContainSubstring("Not in baseos-source; downloading it from https://vault.almalinux.org/" + minor + "/BaseOS/Source/"))
+		}
 		Expect(log).To(ContainSubstring("kernel-" + kver + ".src.rpm: digests signatures OK"))
 		Expect(log).To(ContainSubstring("srcversion " + theirs + " matches AlmaLinux's cachefiles.ko"))
 		Expect(run(ctx, "modprobe", "-S", kernel, "--show-depends", "cachefiles")).To(ContainSubstring("insmod " + ours + " "))
-		Expect(filepath.Join(cache, "fs/cachefiles/Makefile")).To(BeAnExistingFile(), "build.sh did not keep the source")
+		m := regexp.MustCompile(`Kept the source in (\S+) for the next build`).FindStringSubmatch(log)
+		Expect(m).NotTo(BeNil(), "build.sh did not keep the source")
+		cache = m[1]
+		Expect(filepath.Join(cache, "fs/cachefiles/Makefile")).To(BeAnExistingFile())
 	})
 
 	It("has the source of the binary package's module", func(ctx SpecContext) {
@@ -105,15 +122,27 @@ var _ = Describe("cachefiles-dkms", Ordered, func() {
 
 	It("builds it again from the source it kept, without the network", func(ctx SpecContext) {
 		blockDownloads(ctx)
-		// the source kept for a kernel no longer installed
-		gone := filepath.Join("/var/cache/cachefiles-dkms", "5.14.0-1.1.el9_9."+arch)
-		Expect(os.MkdirAll(filepath.Join(gone, "fs/cachefiles"), 0o755)).To(Succeed())
+		// the sources kept for a kernel no longer installed, and in a format
+		// that is not build.sh's
+		goneKernel := filepath.Join(filepath.Dir(cache), "5.14.0-1.1.el9_9."+arch)
+		goneFormat := filepath.Join(filepath.Dir(filepath.Dir(cache)), "an-old-format")
+		for _, dir := range []string{goneKernel, filepath.Join(goneFormat, kernel)} {
+			Expect(os.MkdirAll(filepath.Join(dir, "fs/cachefiles"), 0o755)).To(Succeed())
+		}
 		build(ctx)
 		log := builtLog(version)
 		Expect(log).To(ContainSubstring("AlmaLinux's fs/cachefiles of " + kver + " from " + cache))
 		Expect(log).To(ContainSubstring("srcversion " + theirs + " matches AlmaLinux's cachefiles.ko"))
 		Expect(cache).To(BeADirectory(), "build.sh did not keep the source for the next build")
-		Expect(gone).NotTo(BeADirectory(), "the source of a kernel no longer installed is still kept")
+		Expect(goneKernel).NotTo(BeADirectory(), "the source of a kernel no longer installed is still kept")
+		Expect(goneFormat).NotTo(BeADirectory(), "the sources kept in another format are still there")
+	})
+
+	It("keeps the source when the build fails for another reason than the comparison", func(ctx SpecContext) {
+		// AlmaLinux's module unreadable: the comparison cannot be made
+		replaceFile(kept, []byte("not a module"))
+		Expect(refusedBuild(ctx)).To(HaveExactElements(ContainSubstring("cannot read the srcversion of " + kept)))
+		Expect(cache).To(BeADirectory(), "the source is not kept after a build that failed for another reason")
 	})
 
 	It("refuses a source that is not that of the kernel's own module, and does not keep it", func(ctx SpecContext) {
@@ -123,6 +152,24 @@ var _ = Describe("cachefiles-dkms", Ordered, func() {
 		replaceFile(kept, module)
 		Expect(refusedBuild(ctx)).To(HaveExactElements(ContainSubstring("does not match AlmaLinux's cachefiles.ko (" + srcversion(ctx, ours) + ")")))
 		Expect(cache).NotTo(BeADirectory(), "the source that failed the comparison is still kept")
+	})
+
+	It("does not install beside kmod-cachefiles", func(ctx SpecContext) {
+		// a kmod-cachefiles of no content: the meta package is not built here
+		dir := rpmbuild(ctx, "-bb", `Name: kmod-cachefiles
+Version: 1
+Release: 1
+Summary: Stands in for the kmod-cachefiles meta package
+License: Apache-2.0
+BuildArch: noarch
+
+%description
+Stands in for the kmod-cachefiles meta package.
+
+%files
+`)
+		Expect(fails(ctx, "dnf", "-y", "--nogpgcheck", "install", glob(dir, "noarch/kmod-cachefiles-1-1.noarch.rpm"))).
+			To(ContainSubstring("package cachefiles-dkms-" + version + "-1.noarch from @System conflicts with kmod-cachefiles provided by kmod-cachefiles-1-1.noarch"))
 	})
 
 	It("does not build the module beside the binary package's", func(ctx SpecContext) {
@@ -154,7 +201,7 @@ var _ = Describe("cachefiles-dkms", Ordered, func() {
 		Expect(failedLog(version)).NotTo(ContainSubstring("Not in baseos-source"), "the stand-in was not downloaded")
 	})
 
-	It("downloads the source RPM from the vault when the machine has no baseos-source, kernels excluded or not", func(ctx SpecContext) {
+	It("downloads the source RPM from the vault when the machine has no baseos-source and excludes kernels", func(ctx SpecContext) {
 		// so that the build downloads the source RPM
 		Expect(os.RemoveAll(cache)).To(Succeed())
 		hideBaseosSource(ctx)
@@ -169,7 +216,7 @@ var _ = Describe("cachefiles-dkms", Ordered, func() {
 	It("upgrades to a newer package without the network, which builds the module again from the source kept", func(ctx SpecContext) {
 		blockDownloads(ctx)
 		run(ctx, "dnf", "-y", "--disablerepo=*", "install", nextRPM)
-		Expect(dkmsStatus(ctx)).To(Equal(installedStatus(next)))
+		Expect(dkmsStatus(ctx)).To(Equal(installedStatus(next)), "build.sh's log of a failed build:\n%s", lastFailedLog(next))
 		log := builtLog(next)
 		Expect(log).To(ContainSubstring("AlmaLinux's fs/cachefiles of " + kver + " from " + cache))
 		Expect(log).To(ContainSubstring("srcversion " + theirs + " matches AlmaLinux's cachefiles.ko"))
@@ -228,10 +275,8 @@ func hideBaseosSource(ctx SpecContext) {
 func serveStandIn(ctx SpecContext) {
 	GinkgoHelper()
 	run(ctx, "dnf", "-y", "-q", "install", "createrepo_c")
-	dir := GinkgoT().TempDir()
 	base, release, _ := strings.Cut(kver, "-")
-	spec := filepath.Join(dir, "kernel.spec")
-	Expect(os.WriteFile(spec, []byte(fmt.Sprintf(`Name: kernel
+	repo := rpmbuild(ctx, "-bs", fmt.Sprintf(`Name: kernel
 Version: %s
 Release: %s
 Summary: Not AlmaLinux's kernel
@@ -239,9 +284,7 @@ License: GPL-2.0-only
 
 %%description
 Stands in for AlmaLinux's kernel source RPM, without its signature.
-`, base, release)), 0o644)).To(Succeed())
-	repo := filepath.Join(dir, "repo")
-	run(ctx, "rpmbuild", "-bs", "--define", "_topdir "+dir, "--define", "_srcrpmdir "+repo, spec)
+`, base, release))
 	Expect(filepath.Join(repo, "kernel-"+kver+".src.rpm")).To(BeAnExistingFile())
 	run(ctx, "createrepo_c", "-q", repo)
 	hideBaseosSource(ctx)
@@ -253,6 +296,19 @@ enabled=0
 gpgcheck=0
 `, repo)), 0o644)).To(Succeed())
 	DeferCleanup(os.Remove, file)
+}
+
+// rpmbuild builds a spec with rpmbuild in mode (-bs, -bb) and returns the
+// directory it wrote the package to: binary packages in a directory per
+// architecture.
+func rpmbuild(ctx SpecContext, mode, spec string) string {
+	GinkgoHelper()
+	dir := GinkgoT().TempDir()
+	file := filepath.Join(dir, "package.spec")
+	Expect(os.WriteFile(file, []byte(spec), 0o644)).To(Succeed())
+	out := filepath.Join(dir, "out")
+	run(ctx, "rpmbuild", mode, "--define", "_topdir "+dir, "--define", "_srcrpmdir "+out, "--define", "_rpmdir "+out, file)
+	return out
 }
 
 // repoFileOf returns the .repo file that defines a repository.

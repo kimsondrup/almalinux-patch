@@ -121,7 +121,8 @@ no module of ours. It trusts:
   ours, read them and build the package from a clone
   ([scripts/build-dkms.sh](../scripts/build-dkms.sh)).
 - **AlmaLinux**, whose signature on each kernel source RPM
-  [build.sh](../dkms/build.sh) checks against AlmaLinux's keys alone. The
+  [build.sh](../dkms/build.sh) checks against AlmaLinux's keys alone, and
+  that it is the kernel's, before it reads anything of it. The
   `srcversion` comparison after it checks the reconstruction, not the source:
   `srcversion` is an MD4 sum, so it catches a mistake, not a forgery. The
   source it keeps for later builds, in `/var/cache/cachefiles-dkms`, is

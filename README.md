@@ -104,11 +104,12 @@ It does not install beside `kmod-cachefiles`: remove that first. What differs
 from the packages above:
 
 - **The source is downloaded when a kernel is installed**, from the machine's
-  `baseos-source` repository (disabled in AlmaLinux's `.repo` files; dkms
-  enables it for that download alone), or else from vault.almalinux.org, so
-  the machine must reach one of them. The source of each kernel is kept, once
-  proven, in `/var/cache/cachefiles-dkms`: a rebuild, or the upgrade of
-  `cachefiles-dkms`, needs no network, and proves it again.
+  `baseos-source` repository (disabled in AlmaLinux's `.repo` files;
+  `build.sh` enables it for that download alone), or else from
+  vault.almalinux.org, so the machine must reach one of them. The source of
+  each kernel is kept, once proven, in `/var/cache/cachefiles-dkms`: a
+  rebuild, or the upgrade of `cachefiles-dkms`, needs no network, and
+  proves it again.
 - **Each kernel needs its `kernel-devel`.** dkms brings that of the newest
   kernel, and that kernel's `kernel-core` with it if it is missing. For a
   kernel the machine runs that is not the newest, install its own too, or
@@ -119,8 +120,8 @@ from the packages above:
   ```
 
 - **Nothing holds kernels back.** When the build fails (the source cannot be
-  downloaded, the patch no longer applies, ...), the kernel boots with
-  AlmaLinux's own module. dkms names the log of the build, and `dkms status`
+  downloaded, the patch no longer applies, ...), the kernel keeps the module
+  it had: AlmaLinux's own, for a new kernel. dkms names the log of the build, and `dkms status`
   shows no `installed` line for that kernel. To try again:
   `sudo dkms autoinstall --kernelver <kernel>`.
 - **Secure Boot trusts a key on the machine.** dkms signs the module with a key

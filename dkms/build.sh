@@ -8,20 +8,19 @@
 #  1. download the kernel's source RPM with dnf: from the machine's
 #     baseos-source repository, or else from the kernel's release on
 #     vault.almalinux.org, which keeps the kernels of older releases; and
-#     check AlmaLinux's signature
+#     check that it is AlmaLinux's kernel-<version>-<release>, signed
 #  2. take fs/cachefiles from it as AlmaLinux built it
 #  3. build that unpatched and compare its srcversion with the kernel's own
-#     cachefiles.ko, which is where the kernel's package put it until dkms
-#     installs ours: dkms then keeps it in its tree, and puts it back when
-#     ours goes; and keep the source, proven, in /var/cache/cachefiles-dkms
+#     cachefiles.ko; and keep the source, proven, in /var/cache/cachefiles-dkms
 #  4. apply our patches and build fs/cachefiles/cachefiles.ko
 #
 # A later build for the kernel, a rebuild or the package's upgrade, takes
 # the source from that cache instead of steps 1 and 2, and needs no network;
 # step 3 proves it again. Steps 2 to 4 are those scripts/make-srpm.sh runs
 # for the binary packages (cachefiles-source.sh). When a step fails, the
-# kernel keeps AlmaLinux's own module, and dkms names the log that holds
-# what this printed, which the module's next build replaces.
+# kernel keeps the module it had, AlmaLinux's or the one an earlier build
+# installed, and dkms names the log that holds what this printed, which the
+# module's next build replaces.
 #
 # Usage: build.sh <kernel> <kernel build directory> <dkms tree>
 #   e.g. build.sh 5.14.0-741.33.1.el9_9.x86_64 /lib/modules/5.14.0-741.33.1.el9_9.x86_64/build /var/lib/dkms
@@ -43,18 +42,31 @@ if rpm -q "kmod-cachefiles-$kernel" >/dev/null; then
   die "kmod-cachefiles-$kernel, the binary package, installs the patched module for this kernel: remove it to have dkms build the module"
 fi
 
+# AlmaLinux's own module, for step 3: where the kernel's package put it until
+# dkms installs ours. dkms then keeps it in its tree, and puts it back when
+# ours goes.
+ko='cachefiles.ko?(.xz|.gz|.zst)'
+# shellcheck disable=SC2206 # $ko is a glob
+alma=(/lib/modules/"$kernel"/kernel/fs/cachefiles/$ko "$dkms_tree/cachefiles/original_module/$kernel/$arch"/$ko)
+[[ ${#alma[@]} -gt 0 ]] || die "found AlmaLinux's cachefiles.ko of kernel $kernel neither in /lib/modules/$kernel/kernel/fs/cachefiles nor in $dkms_tree/cachefiles/original_module"
+
 # The source RPM and the linux tarball in it are large: not in /tmp, which
 # may be in memory.
 work=$(mktemp -d -p /var/tmp cachefiles-dkms.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 
+# A kept source is fs/cachefiles and COPYING as alma_cachefiles writes them.
+# A change to what it holds is a new format: the sources kept in another go.
+cache_format=1
 cache_root=/var/cache/cachefiles-dkms
-cache=$cache_root/$kernel
-# Taken out of the cache, and put back only once step 3 has proven it, so a
-# cached source that fails the comparison is not used again.
-if [[ -d $cache ]] && mv -T "$cache" "$work/tree"; then
+cache=$cache_root/$cache_format/$kernel
+from_cache=
+if [[ -d $cache ]] && cp -a "$cache" "$work/tree"; then
+  from_cache=1
   log "AlmaLinux's fs/cachefiles of $kver from $cache, which an earlier build kept"
 else
+  rm -rf "$work/tree" # what a copy that failed left
+
   # --- 1. the kernel's source RPM --------------------------------------------
   # Kernels excluded from upgrades (exclude= in dnf.conf) are excluded from
   # downloads as well.
@@ -69,6 +81,10 @@ else
   fi
   [[ -f $work/$srpm ]] || die "dnf did not download $srpm"
   check_alma_signature "$work/$srpm"
+  # The signature says who made the file, not which it is: a repository can
+  # serve any of AlmaLinux's under this name, and step 2 reads its spec.
+  nvr=$(rpm -qp --nosignature --nodigest --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$work/$srpm")
+  [[ $nvr == "kernel-$kver" ]] || die "$srpm is AlmaLinux's $nvr, not kernel-$kver"
   unpack_kernel_srpm "$work/$srpm" "$work/srpm"
   rm "$work/$srpm"
 
@@ -78,26 +94,32 @@ else
 fi
 
 # --- 3. the source of the kernel's own module? ---------------------------------
-ko='cachefiles.ko?(.xz|.gz|.zst)'
-# shellcheck disable=SC2206 # $ko is a glob
-alma=(/lib/modules/"$kernel"/kernel/fs/cachefiles/$ko "$dkms_tree/cachefiles/original_module/$kernel/$arch"/$ko)
-[[ ${#alma[@]} -gt 0 ]] || die "found AlmaLinux's cachefiles.ko of kernel $kernel neither in /lib/modules/$kernel/kernel/fs/cachefiles nor in $dkms_tree/cachefiles/original_module"
-prove_alma_source "$work/tree" "$kdir" "${alma[0]}"
+# A kept source that fails the comparison goes; any other failure leaves it.
+prove_alma_source "$work/tree" "$kdir" "${alma[0]}" ${from_cache:+"$cache"}
 
-# The caches of kernels no longer installed go; this kernel's is replaced
-# whole, so a build that stops halfway leaves none.
-keep_source() {
+# The sources kept in another format, or for kernels no longer installed, go.
+drop_other_sources() {
   local d
   for d in "$cache_root"/*/; do
+    [[ ${d%/} == "$cache_root/$cache_format" ]] || rm -rf "$d"
+  done
+  for d in "$cache_root/$cache_format"/*/; do
     d=${d%/}
     [[ -d /lib/modules/${d##*/}/kernel ]] || rm -rf "$d"
   done
-  mkdir -p "$cache_root" && rm -rf "$cache.new" && cp -a "$work/tree" "$cache.new" && mv -T "$cache.new" "$cache"
 }
-if keep_source; then
-  log "Kept the source in $cache for the next build"
-else
-  log "Could not keep the source in $cache: the next build downloads it again"
+# This kernel's is replaced whole, so a build that stops halfway leaves none.
+keep_source() {
+  mkdir -p "$cache_root/$cache_format" && rm -rf "$cache.new" &&
+    cp -a "$work/tree" "$cache.new" && mv -T "$cache.new" "$cache"
+}
+drop_other_sources || log "Could not remove all the sources kept in $cache_root for other kernels"
+if [[ -z $from_cache ]]; then
+  if keep_source; then
+    log "Kept the source in $cache for the next build"
+  else
+    log "Could not keep the source in $cache: the next build downloads it again"
+  fi
 fi
 
 # --- 4. our patches, and the module ----------------------------------------------
