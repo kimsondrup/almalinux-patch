@@ -27,7 +27,9 @@ name: build
 
 on:
   schedule:
-    - cron: '23 5,17 * * *'
+    # GitHub starts scheduled runs late, sometimes by many hours, and may
+    # drop one: frequent slots keep a new kernel's wait short.
+    - cron: '23 */3 * * *'
   workflow_dispatch:
     inputs:
       kernels:
@@ -389,6 +391,8 @@ jobs:
         run: |
           mkdir -p dist passed
           for f in dist/*.rpm; do
+            # nothing built: the glob stays as written
+            [ -e "$f" ] || continue
             vr=$(rpm -qp --nosignature --nodigest --qf '%{VERSION}-%{RELEASE}' "$f")
             kver=${vr%.*}
             # only the kernels VM-tested in this run: the others passed when

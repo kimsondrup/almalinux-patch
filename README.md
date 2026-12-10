@@ -62,7 +62,8 @@ modinfo -n cachefiles   # /lib/modules/<kernel>/extra/cachefiles/cachefiles.ko
 
 With Secure Boot on, the kernel only loads modules signed by a key it trusts.
 The modules in this repository are signed with its own key. Enroll that key once
-per machine (every build is tested this way before it is published):
+per machine (every x86_64 build is booted this way before it is published;
+aarch64 builds are not booted):
 
 ```sh
 curl -fsSLO https://kimsondrup.github.io/almalinux-patch/kmod-cachefiles-mok.der
@@ -93,9 +94,10 @@ packages in detail.
 
 ## Kernel updates
 
-The repository builds a new AlmaLinux kernel within about 12 hours of it
-appearing on vault.almalinux.org (the schedule is in
-[build.yml](.github/workflows/build.yml)). Until then, the dnf plugin in
+The repository looks for new AlmaLinux kernels on vault.almalinux.org
+several times a day and builds them (the schedule is in
+[build.yml](.github/workflows/build.yml)); GitHub starts scheduled runs
+late, sometimes by many hours. Until then, the dnf plugin in
 `kmod-cachefiles` ([rpm/kmod_cachefiles.py](rpm/kmod_cachefiles.py)) holds
 that kernel back:
 `dnf upgrade` (and `dnf-automatic`) updates everything else and says
@@ -153,7 +155,8 @@ and so that nothing needs renewing:
   `main`, so every signature comes from code that reached `main` through a
   pull request.
 - **A module is signed only when two builds of it agree**, in a job that
-  builds nothing itself.
+  builds nothing itself. Both builds compile the same source RPM, which is
+  built once, and `kmod-sign` is built once, by a job that cannot sign.
 - **Nothing to rotate.** GitHub holds no secret at all: each job proves who
   it is with a short-lived token from GitHub. The functions' own Scaleway API
   keys never leave Scaleway and do not expire, and neither do the signing
