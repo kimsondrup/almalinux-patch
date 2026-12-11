@@ -10,7 +10,7 @@ container (see [Testing](testing.md#running-it-locally)).
 | Event | Builds | Signs with | Publishes |
 |---|---|---|---|
 | Schedule (`on.schedule` in build.yml) | Kernels in [config.env](../config.env) that have no release with every architecture yet | Key Manager, through the signer | New builds, and always the site |
-| Push to `main` changing `patches/`, `rpm/`, `scripts/`, `keys/`, `config.env` or the workflow | The same | Key Manager | New builds, and always the site |
+| Push to `main` changing `patches/`, `rpm/`, `scripts/`, `keys/`, `config.env`, `LICENSE` or the workflow | The same | Key Manager | New builds, and always the site |
 | Manual (`gh workflow run build.yml -f kernels=... -f arches=...`) | The given kernels and architectures, or as scheduled | Key Manager | As for a push |
 | Every pull request, without a path filter | The newest kernel of each AlmaLinux release, so each set of patches is built, x86_64, even if already released, and their VM tests, which the ruleset requires for merging (the `vm` job) | Throwaway keys made in the run | Nothing |
 

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build the cachefiles-kmod source RPM for one AlmaLinux kernel:
 #
-#  1. download the kernel source RPM from vault.almalinux.org and check its
-#     AlmaLinux signature
+#  1. download the kernel source RPM from vault.almalinux.org and check that
+#     it is that kernel's, signed by AlmaLinux
 #  2. take fs/cachefiles from its tarball and apply AlmaLinux's own kernel
 #     patches to it, in the order kernel.spec applies them
 #  3. prove that this is the source AlmaLinux built: compile it unchanged and
@@ -31,9 +31,20 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 shopt -u patsub_replacement 2>/dev/null || true # keep '&' literal in ${x//a/b}
 
+# git apply in dir, a directory under $work, as a plain patch tool. In a git
+# repository, git apply reads a patch's paths from the repository's top and
+# leaves out those outside the directory it runs in: run from a checkout's
+# subdirectory, --numstat lists none of a git patch's files, so step 4 would
+# pass a patch that changes anything; and with a .git above $work, it
+# applies nothing and succeeds.
+git_apply() { # dir git-apply-args...
+  GIT_CEILING_DIRECTORIES=$work git -C "$1" apply "${@:2}"
+}
+
 # --- 1. the AlmaLinux kernel source RPM ------------------------------------
 fetch "$VAULT_URL/$minor/BaseOS/Source/Packages/kernel-$kver.src.rpm" "$work/kernel.src.rpm"
 check_alma_sig "$work/kernel.src.rpm"
+check_nvra "$work/kernel.src.rpm" "kernel-$kver.src"
 mkdir "$work/srpm"
 (cd "$work/srpm" && rpm2cpio ../kernel.src.rpm | cpio -idm --quiet 'kernel.spec' '*.patch*' 'linux-*.tar.xz')
 rm "$work/kernel.src.rpm"
@@ -69,18 +80,21 @@ for entry in "${alma_patches[@]}"; do
   lines=$(decompress "$file" | wc -l)
   if [[ -n $optional && $lines -le 9 ]]; then continue; fi
   # Only the part of each patch that touches fs/cachefiles matters here.
-  stats=$(decompress "$file" | git apply --include='fs/cachefiles/*' --numstat) ||
+  stats=$(decompress "$file" | git_apply "$tree" --include='fs/cachefiles/*' --numstat) ||
     die "cannot read AlmaLinux patch $name"
   if [[ -n $stats ]]; then
     log "AlmaLinux patch $name changes fs/cachefiles"
-    decompress "$file" | git -C "$tree" apply --include='fs/cachefiles/*' ||
+    decompress "$file" | git_apply "$tree" --include='fs/cachefiles/*' ||
       die "cannot apply AlmaLinux patch $name to fs/cachefiles"
   fi
 done
 
 # --- 3. same source as the shipped module? --------------------------------
-# With CONFIG_MODULE_SRCVERSION_ALL the srcversion is a hash of the module's
-# source files, so equal srcversions mean equal sources.
+# With CONFIG_MODULE_SRCVERSION_ALL every module carries a srcversion, an MD4
+# hash of its source files that leaves out blank space and /* */ comments
+# (scripts/mod/sumversion.c), so equal srcversions mean the same code. That
+# catches a reconstruction that went wrong; what stops a forged source is
+# AlmaLinux's signature, checked in step 1.
 install_kernel_devel "$kver" "$arch"
 kmc=$(fetch_alma_rpm BaseOS kernel-modules-core "$kver" "$arch" "$work")
 mkdir "$work/stock"
@@ -108,7 +122,7 @@ patch_lines='' subjects=''
 i=0
 for p in "${patches[@]}"; do
   i=$((i + 1))
-  outside=$(git apply --numstat "$p" | awk '$3 !~ /^fs\/cachefiles\// {print $3}')
+  outside=$(git_apply "$work/check" --numstat "$p" | awk '$3 !~ /^fs\/cachefiles\// {print $3}')
   [[ -z $outside ]] || die "$(basename "$p") changes files outside fs/cachefiles, but only cachefiles.ko is rebuilt: $outside"
   # %autosetup applies them with patch -p1 and no fuzz; do the same here.
   patch -d "$work/check" -p1 -F0 -s <"$p" || die "$(basename "$p") does not apply to the cachefiles of $kver"

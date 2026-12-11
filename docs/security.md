@@ -103,8 +103,9 @@ Only these can make the signer sign:
 
 | Check | Stops |
 |---|---|
-| The kernel source RPM's AlmaLinux signature | A tampered source from the mirror |
-| `srcversion` equals AlmaLinux's module | Building something other than AlmaLinux's source |
+| The kernel source RPM's AlmaLinux signature, checked against AlmaLinux's keys alone | A tampered source from the mirror |
+| Each AlmaLinux package downloaded is the one asked for: name, version, release and architecture | A mirror serving another of AlmaLinux's signed packages, such as an older kernel's |
+| `srcversion` equals AlmaLinux's module | A reconstruction that is not the code AlmaLinux built, such as one that misses an AlmaLinux patch |
 | The patches only touch `fs/cachefiles`, without fuzz | A patch that drifted or reaches further |
 | Every signature is verified against `keys/` before use | A signer answering with a wrong key |
 | Every released package carries a valid signature of ours before the site is built from it | A package someone with write access added to a release |

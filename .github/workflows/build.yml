@@ -40,7 +40,7 @@ on:
         default: ''
   push:
     branches: [main]
-    paths: [patches/**, rpm/**, scripts/**, keys/**, config.env, .github/workflows/build.yml]
+    paths: [patches/**, rpm/**, scripts/**, keys/**, config.env, LICENSE, .github/workflows/build.yml]
   pull_request:
 
 permissions:

@@ -38,7 +38,7 @@ and proves it before adding anything:
 
 ```mermaid
 flowchart TD
-  dl["Download kernel-VERSION.src.rpm<br/>from vault.almalinux.org"] --> sig{"AlmaLinux<br/>signature valid?"}
+  dl["Download kernel-VERSION.src.rpm<br/>from vault.almalinux.org"] --> sig{"The kernel's source RPM,<br/>signed by AlmaLinux?"}
   sig -- no --> fail1["fail"]
   sig -- yes --> take["Take fs/cachefiles and COPYING<br/>from the tarball"]
   take --> alma["Apply AlmaLinux's kernel patches<br/>in the order kernel.spec does"]
@@ -49,9 +49,13 @@ flowchart TD
   ours --> srpm["Build cachefiles-kmod.src.rpm<br/>from rpm/cachefiles-kmod.spec"]
 ```
 
-`srcversion` is a hash of the module's sources that the kernel build embeds
-in every module, so equal values prove the reconstructed source is exactly
-what AlmaLinux built. The source RPM then stands on its own:
+`srcversion` is a hash of the module's source files that the kernel build
+embeds in every module: MD4, leaving out blank space and `/* */` comments
+(`scripts/mod/sumversion.c` in the kernel source). Equal values mean the
+reconstructed source is the code AlmaLinux built, which catches a
+reconstruction that went wrong, such as an AlmaLinux patch missed. What
+stops a forged source is AlmaLinux's signature on the kernel source RPM. The
+source RPM then stands on its own:
 `rpmbuild --rebuild` on a machine with the matching `kernel-devel` builds the
 module again.
 
@@ -153,3 +157,22 @@ uses AlmaLinux's module until `dnf upgrade` adds ours. The
 - By default the newest 3 kernels of the current AlmaLinux 9 minor release
   are built, matching dnf's `installonly_limit=3`. Older builds stay
   published.
+
+### One set of patches per release
+
+A kernel gets the patches of its release: `patches/<dist tag>/` if that
+exists, else `patches/` ([lib.sh: patch_dir](../scripts/lib.sh)). That
+holds while AlmaLinux changes `fs/cachefiles` only at a new minor release,
+and AlmaLinux has changed it within one: in 9.8, `cachefiles.ko` up to
+kernel 687.17.1 has 9.7's `srcversion`, and from 687.19.1 on 9.9's
+(AlmaLinux's `kernel-modules-core` packages, measured 2026-12-11). The
+build never met that change, because 9.8's kernels from before it were no
+longer among the newest it builds.
+
+If such a change needed other patches, they could not be given to the
+kernels after it alone. Until a backport is added, the release's new kernels
+fail to build, and the plugin holds them back. A backport in
+`patches/<dist tag>/` raises the release's build number, so its newest
+kernels are built again, and those from before the change then fail, until
+newer kernels replace them among the newest built. Their packages from
+earlier builds stay published.

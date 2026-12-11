@@ -42,7 +42,9 @@ commits() {
 
 # The directory of the patches a kernel gets, from the top of the repository:
 # patches/<dist tag> for a release with a backport of its own, because the
-# patches in patches/ do not apply to its cachefiles; else patches.
+# patches in patches/ do not apply to its cachefiles; else patches. The
+# release stands for its cachefiles here, which AlmaLinux has not always kept
+# within a release: docs/patch-and-packages.md#one-set-of-patches-per-release.
 patch_dir() { # kver
   local d
   d=patches/$(kdist "$1")
@@ -101,24 +103,46 @@ fetch_any() {
   die "could not download $(basename "$dest") from any of: $*"
 }
 
-# Fail unless the RPM carries a valid AlmaLinux signature.
+# Dies unless the RPM carries a valid signature by one of AlmaLinux's keys.
+# It checks against an rpm database of its own, which holds AlmaLinux's keys
+# alone: the system's holds every key imported on the machine, EPEL's among
+# them.
 check_alma_sig() { # rpm
-  local out
-  rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux*
-  out=$(rpmkeys --checksig "$1") || die "$1: signature check failed: $out"
-  [[ $out == *"signatures OK"* ]] || die "$1: not signed by AlmaLinux: $out"
+  local db out
+  db=$(mktemp -d)
+  # in English whatever the locale: the result is read from the text
+  out=$({ rpmdb --dbpath "$db" --initdb &&
+    rpmkeys --dbpath "$db" --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux* &&
+    LC_ALL=C rpmkeys --dbpath "$db" --checksig "$1"; } 2>&1) || true
+  rm -rf "${db:?}"
+  # an unsigned package passes the digest check alone: "digests OK"
+  [[ $out == *": digests signatures OK" ]] || die "$1 is not signed by AlmaLinux: $out"
   log "$out"
 }
 
-# Download an AlmaLinux binary RPM and check its signature. Binary packages
-# of the current minor release are on repo.almalinux.org only, older ones on
-# the vault only. Prints the local path.
+# Dies unless the RPM is the package asked for, name-version-release.arch,
+# with "src" for the architecture of a source RPM. A signature says who
+# made a file, not which file it is: a mirror can serve any of AlmaLinux's
+# signed packages under the name asked for, an older kernel's among them.
+# The callers check AlmaLinux's signature first.
+check_nvra() { # rpm name-version-release.arch
+  local got
+  got=$(rpm -qp --nosignature --nodigest --qf '%{NAME}-%{VERSION}-%{RELEASE}.%|SOURCEPACKAGE?{src}:{%{ARCH}}|' "$1") ||
+    die "cannot read $1"
+  [[ $got == "$2" ]] || die "$1 is AlmaLinux's $got, not $2"
+}
+
+# Download an AlmaLinux binary RPM and check that it is the package asked
+# for, signed by AlmaLinux. Binary packages of the current minor release are
+# on repo.almalinux.org only, older ones on the vault only. Prints the local
+# path.
 fetch_alma_rpm() { # repo(BaseOS|AppStream) name kver arch destdir
   local repo=$1 name=$2 kver=$3 arch=$4 dir=$5 path file
   path="$(alma_minor "$kver")/$repo/$arch/os/Packages/$name-$kver.$arch.rpm"
   file="$dir/${path##*/}"
   fetch_any "$file" "$REPO_URL/$path" "$VAULT_URL/$path"
   check_alma_sig "$file"
+  check_nvra "$file" "$name-$kver.$arch"
   echo "$file"
 }
 
