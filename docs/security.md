@@ -104,7 +104,7 @@ Only these can make the signer sign:
 | Check | Stops |
 |---|---|
 | The kernel source RPM's AlmaLinux signature, checked against AlmaLinux's keys alone | A tampered source from the mirror |
-| Each AlmaLinux package downloaded is the one asked for: name, version, release and architecture | A mirror serving another of AlmaLinux's signed packages, such as an older kernel's |
+| Each AlmaLinux package make-srpm.sh and build-rpm.sh download is the one asked for: name, version, release and architecture. The VM test's kernel packages are checked only for a signature by a key the VM trusts, by dnf in the VM (`localpkg_gpgcheck`) | A mirror serving another of AlmaLinux's signed packages, such as an older kernel's |
 | `srcversion` equals AlmaLinux's module | A reconstruction that is not the code AlmaLinux built, such as one that misses an AlmaLinux patch |
 | The patches only touch `fs/cachefiles`, without fuzz | A patch that drifted or reaches further |
 | Every signature is verified against `keys/` before use | A signer answering with a wrong key |

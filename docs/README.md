@@ -21,7 +21,7 @@ flowchart LR
 | Document | Read it to learn |
 |---|---|
 | [Architecture](architecture.md) | The parts, how they connect, where state lives, and the rules behind the design |
-| [The patch and the packages](patch-and-packages.md) | What the patch fixes, how AlmaLinux's module source is reconstructed and proven, how the packages take precedence, and why the dnf plugin holds back kernels |
+| [The patch and the packages](patch-and-packages.md) | What the patch fixes, how AlmaLinux's module source is reconstructed and checked, how the packages take precedence, and why the dnf plugin holds back kernels |
 | [Build pipeline](build-pipeline.md) | What `build.yml` does on each event, job by job, and how the site is made |
 | [Signing](signing.md) | The keys, who may sign with which, how the signer checks a request, and how kmod-sign builds each signature format |
 | [Function releases](function-releases.md) | The Scaleway functions, how they are released, and how the redeployer deploys and rolls back |

@@ -29,12 +29,12 @@ Until AlmaLinux ships the fix, this repository rebuilds AlmaLinux's own
 `cachefiles.ko` with the patch, for each kernel. Only the module is replaced;
 the kernel and its updates stay AlmaLinux's.
 
-## Rebuilding exactly AlmaLinux's module
+## Rebuilding AlmaLinux's module
 
 AlmaLinux 9 kernels are a base tarball plus hundreds of backported patches,
 so `fs/cachefiles` in the tarball is not what AlmaLinux compiled.
-[scripts/make-srpm.sh](../scripts/make-srpm.sh) reconstructs the real source
-and proves it before adding anything:
+[scripts/make-srpm.sh](../scripts/make-srpm.sh) reconstructs the source
+AlmaLinux compiled and checks it before adding anything:
 
 ```mermaid
 flowchart TD

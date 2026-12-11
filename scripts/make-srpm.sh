@@ -5,7 +5,7 @@
 #     it is that kernel's, signed by AlmaLinux
 #  2. take fs/cachefiles from its tarball and apply AlmaLinux's own kernel
 #     patches to it, in the order kernel.spec applies them
-#  3. prove that this is the source AlmaLinux built: compile it unchanged and
+#  3. check that this is the code AlmaLinux built: compile it unchanged and
 #     compare its srcversion with the cachefiles.ko AlmaLinux ships
 #  4. check that the kernel's patches (lib.sh: patch_dir) only change
 #     fs/cachefiles and apply cleanly
@@ -31,12 +31,13 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 shopt -u patsub_replacement 2>/dev/null || true # keep '&' literal in ${x//a/b}
 
-# git apply in dir, a directory under $work, as a plain patch tool. In a git
-# repository, git apply reads a patch's paths from the repository's top and
-# leaves out those outside the directory it runs in: run from a checkout's
-# subdirectory, --numstat lists none of a git patch's files, so step 4 would
-# pass a patch that changes anything; and with a .git above $work, it
-# applies nothing and succeeds.
+# git apply in dir, a directory under $work, as a plain patch tool. Inside
+# a git repository, git apply leaves out a git patch's files outside the
+# directory it runs in, and names a plain diff's files from the
+# repository's top, where --include and step 4's check do not expect them:
+# run from a checkout's subdirectory, --numstat lists none of a git patch's
+# files, so step 4 would pass a patch that changes anything; and with a .git
+# above $work, it applies nothing and succeeds.
 git_apply() { # dir git-apply-args...
   GIT_CEILING_DIRECTORIES=$work git -C "$1" apply "${@:2}"
 }

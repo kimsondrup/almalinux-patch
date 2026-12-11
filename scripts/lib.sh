@@ -105,8 +105,8 @@ fetch_any() {
 
 # Dies unless the RPM carries a valid signature by one of AlmaLinux's keys.
 # It checks against an rpm database of its own, which holds AlmaLinux's keys
-# alone: the system's holds every key imported on the machine, EPEL's among
-# them.
+# alone: the system's holds every key imported on the machine, such as
+# EPEL's.
 check_alma_sig() { # rpm
   local db out
   db=$(mktemp -d)
@@ -130,6 +130,7 @@ check_nvra() { # rpm name-version-release.arch
   got=$(rpm -qp --nosignature --nodigest --qf '%{NAME}-%{VERSION}-%{RELEASE}.%|SOURCEPACKAGE?{src}:{%{ARCH}}|' "$1") ||
     die "cannot read $1"
   [[ $got == "$2" ]] || die "$1 is AlmaLinux's $got, not $2"
+  log "$1 is $got"
 }
 
 # Download an AlmaLinux binary RPM and check that it is the package asked

@@ -46,7 +46,7 @@ flowchart LR
 |---|---|---|---|
 | plan | `almalinux:9` | Lists the newest kernels per AlmaLinux release from the vault's source repositories, drops those already released for every architecture at their build number. Outputs the matrices. | [plan.sh](../scripts/plan.sh) |
 | tools | Ubuntu | Builds `kmod-sign` for x86_64 and aarch64, and compiles the [VM specs](testing.md#the-vm-specs). For pull requests and act, also makes throwaway keys. | |
-| srpm | `almalinux:9` | Reconstructs AlmaLinux's module source, proves it, adds the patch, builds the source RPM. | [make-srpm.sh](../scripts/make-srpm.sh) |
+| srpm | `almalinux:9` | Reconstructs AlmaLinux's module source, checks it, adds the patch, builds the source RPM. | [make-srpm.sh](../scripts/make-srpm.sh) |
 | module | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module, unsigned, without an OIDC token; two jobs per kernel and architecture. | [build-rpm.sh](../scripts/build-rpm.sh) (`MODULE_OUT`) |
 | sign | Ubuntu, no container | Signs each module whose two builds are byte for byte the same through `kmod-sign module`, and no other. Builds nothing. | [sign-modules.sh](../scripts/sign-modules.sh), [ci-signing.sh](../scripts/ci-signing.sh) |
 | rpm | `almalinux:9` on `ubuntu-24.04` or `ubuntu-24.04-arm` | Builds the module once more, without an OIDC token; `kmod-sign apply` puts the signed module in its place only if it is this build's module; checks vermagic and signature, installs the package next to the real kernel packages and checks which module modprobe resolves. | [build-rpm.sh](../scripts/build-rpm.sh) (`KMOD_SIGNED_MODULE`) |
