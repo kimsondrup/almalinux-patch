@@ -150,6 +150,22 @@ func jwksServer(t *testing.T, published *[]*rsa.PrivateKey, down *bool) (url str
 	return srv.URL, fetches
 }
 
+// fetchUntil makes a request that is to fetch GitHub's keys again until the
+// key server has counted want fetches, for at most a second. RemoteKeySet
+// hands the keys of a fetch to the requests waiting for it before its
+// goroutine clears the fetch, so a request arriving in between takes those
+// keys and fetches nothing (go-oidc's keysFromRemote). The test then goes
+// on with a fetch fewer than it counts, which a slow runner shows.
+func fetchUntil(t *testing.T, fetches *int, want int, request func()) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Second); *fetches < want; {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d fetches after a second of requests, want %d", *fetches, want)
+		}
+		request()
+	}
+}
+
 // TestOldKeysExpire checks that a key stops verifying tokens once the key
 // set that fetched it is keyAge old: when GitHub no longer publishes it,
 // and also when GitHub's keys cannot be fetched then. A forged token just
@@ -195,9 +211,11 @@ func TestOldKeysExpire(t *testing.T) {
 			published, down = tt.then, tt.down
 			if tt.forged {
 				clock = now.Add(keyAge - 30*time.Second)
-				if verify(forger) == nil {
-					t.Fatal("forged token accepted")
-				}
+				fetchUntil(t, fetches, 2, func() {
+					if verify(forger) == nil {
+						t.Fatal("forged token accepted")
+					}
+				})
 			}
 			clock = now.Add(keyAge - time.Second)
 			if err := verify(old); err != nil {
@@ -251,9 +269,11 @@ func TestOldSetCannotTakeTheNewFetch(t *testing.T) {
 	if ks.set == old {
 		t.Fatal("the key set was not replaced; the test proves nothing")
 	}
-	if _, err := old.VerifySignature(ctx, at(forger)); err == nil {
-		t.Fatal("forged token accepted")
-	}
+	fetchUntil(t, fetches, 2, func() {
+		if _, err := old.VerifySignature(ctx, at(forger)); err == nil {
+			t.Fatal("forged token accepted")
+		}
+	})
 	if _, err := v.Verify(ctx, at(key)); err != nil {
 		t.Errorf("the first token on the new key set: %v", err)
 	}
