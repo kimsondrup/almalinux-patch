@@ -30,7 +30,9 @@ sudo curl -fsSLo /etc/yum.repos.d/kmod-cachefiles.repo \
 sudo dnf install kmod-cachefiles
 ```
 
-dnf asks you to accept the repository's signing key the first time.
+dnf asks you to accept the repository's signing key the first time it reads
+each of the file's repositories, and again for a user who runs dnf without
+`sudo`, as `dnf download` below.
 
 `kmod-cachefiles` installs the patched module for each installed kernel that
 has a build in the repository, and from then on `dnf upgrade` adds it for new
@@ -169,7 +171,9 @@ tar -czf cachefiles-<version>.tar.gz cachefiles-<version>
 
 or put a patch in `~/rpmbuild/SOURCES` and name it in the spec,
 `Patch1: mine.patch`: it applies to the tarball's `cachefiles-<version>/`
-with `-p1`. Raise the spec's `Release`, to `1.local` say: with ours, dnf
+with `-p1`. Patches in `/etc/dkms/cachefiles/patches`, which dkms copies
+into its build directory, are not applied: `build.sh` says so in its log.
+Raise the spec's `Release`, to `1.local` say: with ours, dnf
 takes your package for the one installed, and installs nothing. Then build
 and install it:
 

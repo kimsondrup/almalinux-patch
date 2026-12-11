@@ -126,7 +126,9 @@ no module of ours. It trusts:
   `srcversion` comparison after it checks the reconstruction, not the source:
   `srcversion` is an MD4 sum, so it catches a mistake, not a forgery. The
   source it keeps for later builds, in `/var/cache/cachefiles-dkms`, is
-  writable by root alone, who can change the module anyway.
+  made root's and writable by root alone, who can change the module anyway.
+  It applies the package's patches alone, from `/usr/src`, not those dkms
+  copies from `/etc/dkms/cachefiles/patches`.
 - **dkms and its key**, from EPEL. dkms signs the module with
   `/var/lib/dkms/mok.key`, which it creates unencrypted and readable by root,
   and the MOK the user enrolls trusts it. Whoever is root on the machine can

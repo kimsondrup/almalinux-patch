@@ -198,12 +198,17 @@ check that:
   source RPM with its signature checked, taken from `baseos-source` when
   dnf says it carries the kernel and else from the vault, and after the
   `srcversion` comparison; modprobe then resolves `cachefiles` to it, and
-  `build.sh` keeps the source
+  `build.sh` keeps the source, root's and writable by root alone, where the
+  package's removal takes it
 - the module has the binary package's `srcversion`, which AlmaLinux's own
   does not have: the same source, patched
 - dkms signed it with its own key, `/var/lib/dkms/mok.pub`
 - a rebuild takes the source kept, with dnf reaching no repository, and the
-  sources kept for a kernel no longer installed or in another format go
+  sources kept for a kernel no longer installed or in another format go, and
+  a link in the cache goes, not what it points to
+- `build.sh` applies the package's patches alone, not those dkms adds to its
+  build directory from `/etc/dkms/cachefiles/patches`, and says so
+- dkms builds nothing for a kernel of another flavour (`+debug`)
 - a build that fails for another reason than the comparison (AlmaLinux's
   module unreadable) leaves the source kept
 - `build.sh` builds nothing when AlmaLinux's module is not the source's, and
@@ -217,22 +222,31 @@ check that:
   machine trusts, is refused, and so is an unsigned package; and `build.sh`
   refuses an unsigned source RPM of the kernel's name served as
   `baseos-source`, and another of AlmaLinux's signed source RPMs that
-  `baseos-source`'s metadata names the kernel's
+  `baseos-source`'s metadata names the kernel's; the name check refuses the
+  kernel's binary package too; and the signature check reads rpm's answer in
+  German, with rpm's translations installed
 - a refusal is the last line `build.sh` printed: a build that went on would
   print more
-- without `baseos-source`, and with the kernels excluded in `dnf.conf`, the
-  source comes from the vault
+- with the kernels excluded in `dnf.conf`, the source comes from
+  `baseos-source` when it carries the kernel, and from the vault otherwise;
+  and from the vault without `baseos-source`
 - an upgrade of the package, with dnf reaching no repository, builds the
   module again from the source kept; and removing the package gives the
   kernel AlmaLinux's module back and leaves no source behind
 
 The `vm` job requires the specs' pass for merging; publish does not wait
 for them. A failure says that users of `cachefiles-dkms` get AlmaLinux's
-module for that kernel, which needs a fix. No spec shows that `build.sh`
-reads the signature check's result in any locale (the container has no
-translations of rpm's output), or that `git apply` ignores a repository
-above the tree (no AlmaLinux patch of these kernels changes
-`fs/cachefiles`).
+module for that kernel, which needs a fix. No spec shows:
+
+- that `git apply` ignores a repository above the tree: no AlmaLinux patch
+  of these kernels changes `fs/cachefiles`;
+- that `build.sh` makes the kept source root's: AlmaLinux's tarball records
+  root as its owner already, and the specs check that it is root's;
+- `NO_WEAK_MODULES`, which matters with two kernels installed, and the
+  specs install one;
+- that the module loads, or that the initramfs is rebuilt: the container
+  runs the host's kernel, and dracut cannot write its `/boot`. The VM test
+  loads the binary package's module.
 
 ## Running it locally
 
@@ -296,7 +310,7 @@ podman run --rm -v "$PWD:/src:ro,Z" -v "$PWD/out:/out:Z" almalinux:9 bash -c '
   dnf -y -q install epel-release && dnf -y -q install rpm-build git-core &&
   cp -r /src /tmp/src && cd /tmp/src &&
   rpm=$(scripts/build-dkms.sh /tmp/pkg) && next=$(DKMS_VERSION=999 scripts/build-dkms.sh /tmp/pkg) &&
-  dnf -y -q remove git-core rpm-build dnf-plugins-core &&
+  dnf -y -q remove git-core rpm-build dnf-plugins-core python3-dnf-plugins-core &&
   DKMS_RPM=$rpm DKMS_SRPM=${rpm%.noarch.rpm}.src.rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=5.14.0-741.33.1.el9_9.x86_64 \
     KMOD_RPM="$(echo /out/kmod-cachefiles-5.14.0-741.33.1.el9_9.x86_64-*.rpm)" /out/dkms.test -ginkgo.v'
 ```

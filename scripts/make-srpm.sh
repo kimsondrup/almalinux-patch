@@ -2,7 +2,7 @@
 # Build the cachefiles-kmod source RPM for one AlmaLinux kernel:
 #
 #  1. download the kernel source RPM from vault.almalinux.org and check its
-#     AlmaLinux signature
+#     AlmaLinux signature, and that it is the kernel's source RPM
 #  2. take fs/cachefiles from its tarball and apply AlmaLinux's own kernel
 #     patches to it, in the order kernel.spec applies them
 #  3. prove that this is the source AlmaLinux built: compile it unchanged and

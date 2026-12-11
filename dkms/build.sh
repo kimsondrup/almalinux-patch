@@ -12,7 +12,8 @@
 #  2. take fs/cachefiles from it as AlmaLinux built it
 #  3. build that unpatched and compare its srcversion with the kernel's own
 #     cachefiles.ko; and keep the source, proven, in /var/cache/cachefiles-dkms
-#  4. apply our patches and build fs/cachefiles/cachefiles.ko
+#  4. apply the package's patches, from its directory in /usr/src, and build
+#     fs/cachefiles/cachefiles.ko
 #
 # A later build for the kernel, a rebuild or the package's upgrade, takes
 # the source from that cache instead of steps 1 and 2, and needs no network;
@@ -22,8 +23,9 @@
 # installed, and dkms names the log that holds what this printed, which the
 # module's next build replaces.
 #
-# Usage: build.sh <kernel> <kernel build directory> <dkms tree>
-#   e.g. build.sh 5.14.0-741.33.1.el9_9.x86_64 /lib/modules/5.14.0-741.33.1.el9_9.x86_64/build /var/lib/dkms
+# Usage: build.sh <kernel> <kernel build directory> <dkms tree> <package directory>
+#   e.g. build.sh 5.14.0-741.33.1.el9_9.x86_64 /lib/modules/5.14.0-741.33.1.el9_9.x86_64/build \
+#          /var/lib/dkms /usr/src/cachefiles-5
 set -euo pipefail
 shopt -s inherit_errexit nullglob extglob
 
@@ -36,8 +38,9 @@ readonly here
 # shellcheck source=../scripts/cachefiles-source.sh
 source "$here/cachefiles-source.sh"
 
-[[ $# -eq 3 ]] || die "usage: $0 <kernel> <kernel build directory> <dkms tree>"
-readonly kernel=$1 kdir=$2 dkms_tree=$3
+[[ $# -eq 4 ]] || die "usage: $0 <kernel> <kernel build directory> <dkms tree> <package directory>"
+readonly kernel=$1 kdir=$2 dkms_tree=$3 pkg=$4
+[[ -d $pkg/patches ]] || die "$pkg, the package's directory, has no patches"
 arch=${kernel##*.}
 readonly kver=${kernel%.*}
 minor=$(alma_minor "$kver")
@@ -102,20 +105,27 @@ readonly from_cache
 prove_alma_source "$work/tree" "$kdir" "${alma[0]}" ${from_cache:+"$cache"}
 
 # The sources kept in another format, or for kernels no longer installed, go.
+# Without its trailing slash, a symbolic link goes, not what it points to.
 drop_other_sources() {
-  local d
+  local d status=0
   for d in "$cache_root"/*/; do
-    [[ ${d%/} == "$cache_root/$cache_format" ]] || rm -rf "${d:?}"
+    d=${d%/}
+    [[ $d == "$cache_root/$cache_format" ]] || rm -rf "${d:?}" || status=1
   done
   for d in "$cache_root/$cache_format"/*/; do
     d=${d%/}
-    [[ -d /lib/modules/${d##*/}/kernel ]] || rm -rf "${d:?}"
+    [[ -d /lib/modules/${d##*/}/kernel ]] || rm -rf "${d:?}" || status=1
   done
+  return "$status"
 }
 # This kernel's is replaced whole, so a build that stops halfway leaves none.
+# The next build runs its Makefile as root: it is root's and writable by
+# root alone, whatever owners and modes AlmaLinux's tarball gave it.
 keep_source() {
   mkdir -p "$cache_root/$cache_format" && rm -rf "${cache:?}.new" &&
-    cp -a "$work/tree" "$cache.new" && mv -T "$cache.new" "$cache"
+    cp -a "$work/tree" "$cache.new" &&
+    chown -R 0:0 "$cache.new" && chmod -R go-w "$cache.new" &&
+    mv -T "$cache.new" "$cache"
 }
 drop_other_sources || log "Could not remove all the sources kept in $cache_root for other kernels"
 if [[ -z $from_cache ]]; then
@@ -127,10 +137,12 @@ if [[ -z $from_cache ]]; then
 fi
 
 # --- 4. our patches, and the module ----------------------------------------------
-pdir=$(patch_dir_in "$here" "$kver")
-patches=("$here/$pdir"/*.patch)
-[[ ${#patches[@]} -gt 0 ]] || die "no patches in $pdir"
-log "Patches from $pdir"
+pdir=$(patch_dir_in "$pkg" "$kver")
+patches=("$pkg/$pdir"/*.patch)
+[[ ${#patches[@]} -gt 0 ]] || die "no patches in $pkg/$pdir"
+if [[ -d /etc/dkms/cachefiles/patches ]]; then
+  log "Not applied: the patches in /etc/dkms/cachefiles/patches. To build the package with changes of your own, see its README"
+fi
 apply_patches "$work/tree" "${patches[@]}"
 rm -rf "${here:?}/fs"
 mkdir "$here/fs"

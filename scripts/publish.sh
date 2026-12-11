@@ -226,29 +226,50 @@ done
 # The dkms package (build-dkms.sh), noarch, goes to each architecture of
 # el9, and its source RPM to el9/source. Like the meta package, they are
 # built and signed only when their version has no release yet,
-# cachefiles-dkms-<version>-1, and taken from that release otherwise.
+# cachefiles-dkms-<version>-1, and taken from that release otherwise; one
+# the release lacks, as when an upload failed, is built and added to it.
 dkms_file=cachefiles-dkms-$(dkms_version)-1.noarch.rpm
 dkms_tag=${dkms_file%.noarch.rpm}
 dkms_src=$dkms_tag.src.rpm
-assets=
-if [[ -z $local_only ]]; then
-  assets=$(gh release view "$dkms_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+released=''
+assets=''
+if [[ -z $local_only ]] &&
+  assets=$(gh release view "$dkms_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null); then
+  released=1
 fi
-if grep -qxF "$dkms_file" <<<"$assets" && grep -qxF "$dkms_src" <<<"$assets"; then
-  gh release download "$dkms_tag" --repo "$GITHUB_REPOSITORY" --pattern "$dkms_file" --pattern "$dkms_src" --dir "$work"
-  require_ours "$work/$dkms_file" "$work/$dkms_src"
-  log "cachefiles-dkms is unchanged: taken from release $dkms_tag"
-else
+present=() missing=()
+for f in "$dkms_file" "$dkms_src"; do
+  if grep -qxF "$f" <<<"$assets"; then present+=("$f"); else missing+=("$f"); fi
+done
+if [[ ${#missing[@]} -gt 0 ]]; then
   "$TOP/scripts/build-dkms.sh" "$work" >/dev/null
-  sign_rpms "$work/$dkms_file" "$work/$dkms_src"
-  if [[ -z $local_only ]]; then
-    log "Creating release $dkms_tag"
-    gh release create "$dkms_tag" --repo "$GITHUB_REPOSITORY" --target "${GITHUB_SHA:?}" --latest=false \
-      --title "cachefiles-dkms ${dkms_tag#cachefiles-dkms-}" \
-      --notes "The cachefiles-dkms package and its source RPM. Install it from the dnf repository; see the README." \
-      "$work/$dkms_file" "$work/$dkms_src"
-  fi
+  sign_rpms "${missing[@]/#/$work/}"
 fi
+if [[ ${#present[@]} -gt 0 ]]; then
+  # the released files, not those just built, which differ in their bytes
+  gh release download "$dkms_tag" --repo "$GITHUB_REPOSITORY" --clobber --dir "$work" "${present[@]/#/--pattern=}"
+  require_ours "${present[@]/#/$work/}"
+  log "Taken from release $dkms_tag: ${present[*]}"
+fi
+if [[ -n $local_only || ${#missing[@]} -eq 0 ]]; then
+  :
+elif [[ -n $released ]]; then
+  log "Adding ${missing[*]} to release $dkms_tag"
+  gh release upload "$dkms_tag" --repo "$GITHUB_REPOSITORY" "${missing[@]/#/$work/}"
+else
+  log "Creating release $dkms_tag"
+  gh release create "$dkms_tag" --repo "$GITHUB_REPOSITORY" --target "${GITHUB_SHA:?}" --latest=false \
+    --title "cachefiles-dkms ${dkms_tag#cachefiles-dkms-}" \
+    --notes "The cachefiles-dkms package and its source RPM. Install it from the dnf repository; see the README." \
+    "$work/$dkms_file" "$work/$dkms_src"
+fi
+# A signature of ours says who made a file, not which package it is.
+for f in "$dkms_file" "$dkms_src"; do
+  [[ $(rpmq '%{NAME}-%{VERSION}-%{RELEASE}' "$work/$f") == "$dkms_tag" ]] ||
+    die "$f of release $dkms_tag is $(rpmq '%{NAME}-%{VERSION}-%{RELEASE}' "$work/$f"), not $dkms_tag"
+done
+[[ $(rpmq '%{SOURCEPACKAGE}' "$work/$dkms_src") == 1 ]] || die "$dkms_src of release $dkms_tag is not a source RPM"
+[[ $(rpmq '%{SOURCEPACKAGE}' "$work/$dkms_file") != 1 ]] || die "$dkms_file of release $dkms_tag is a source RPM"
 for dir in "$site"/el9/*/; do
   [[ ${dir%/} != */source ]] || continue
   cp "$work/$dkms_file" "$dir"

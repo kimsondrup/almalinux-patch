@@ -174,12 +174,15 @@ each kernel installed later, through its kernel-install hook. For one kernel,
    compares its `srcversion` with the kernel's own module, as make-srpm.sh
    does, and keeps the source, proven, in
    `/var/cache/cachefiles-dkms/<format>/<kernel>/`;
-4. applies the patches of the kernel's release and builds the module.
+4. applies the package's patches for the kernel's release, from its
+   directory in `/usr/src`, and builds the module.
 
 A later build for the same kernel takes the kept source instead of steps 1
 and 2, and needs no network, unless `cache_format` grew in between; step 3
-proves it again, and a source that
-fails the comparison is not kept, while any other failure leaves it. A build
+proves it again, and a source that fails the comparison is not kept, while
+any other failure leaves it. The kept source is root's and writable by root
+alone, whatever AlmaLinux's tarball says, as a build runs its Makefile as
+root. A build
 drops the sources kept for kernels no longer installed, and in another
 format (`build.sh`'s `cache_format`, which grows when what a source holds
 changes); removing the package drops them all.
@@ -191,7 +194,11 @@ into its own tree, `/var/lib/dkms/cachefiles/original_module/`, and puts it
 back when the module is removed; `build.sh` finds it there for the comparison
 when the module is built again. [dkms.conf](../dkms/dkms.conf) sets
 `NO_WEAK_MODULES`, because the module fits the one kernel it was built for,
-and builds for AlmaLinux 9's kernels of the default flavour alone.
+and builds for AlmaLinux 9's kernels of the default flavour alone. dkms
+copies `/etc/dkms/cachefiles/patches/` into its build directory, over the
+package's patches; `build.sh` takes them from the package's own directory,
+which `dkms.conf` passes it, so a change of one's own goes through the
+source RPM, below.
 
 The package's `%posttrans` adds the version to dkms and installs the module
 for each installed kernel: it runs after every package of the transaction is

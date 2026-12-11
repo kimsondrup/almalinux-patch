@@ -44,7 +44,7 @@ check_alma_signature() { # rpm
   out=$({ rpmdb --dbpath "$db" --initdb &&
     rpmkeys --dbpath "$db" --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux* &&
     LC_ALL=C rpmkeys --dbpath "$db" --checksig "$1"; } 2>&1) || true
-  rm -rf "$db"
+  rm -rf "${db:?}"
   # an unsigned package passes the digest check alone: "digests OK"
   [[ $out == *": digests signatures OK" ]] || die "$1 is not signed by AlmaLinux: $out"
   log "$out"
@@ -109,6 +109,20 @@ decompress() { # patch file -> stdout
   esac
 }
 
+# check_kernel_srpm refuses a package that is not the source RPM of
+# kernel-<kver>. A signature says who made a file, not which it is: a
+# repository or a mirror can serve any of AlmaLinux's signed packages under
+# the kernel's name, the binary kernel package among them, and
+# alma_cachefiles parses the spec of what unpack_kernel_srpm unpacks. The
+# callers check the signature first.
+check_kernel_srpm() { # file kver
+  local nvr is_source
+  nvr=$(rpm -qp --nosignature --nodigest --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$1") || die "cannot read $1"
+  [[ $nvr == "kernel-$2" ]] || die "$1 is AlmaLinux's $nvr, not kernel-$2"
+  is_source=$(rpm -qp --nosignature --nodigest --qf '%{SOURCEPACKAGE}' "$1")
+  [[ $is_source == 1 ]] || die "$1 is AlmaLinux's binary package kernel-$2, not its source RPM"
+}
+
 # Dies unless the unpatched fs/cachefiles in tree, built against a kernel's
 # build directory, has the srcversion of AlmaLinux's cachefiles.ko for that
 # kernel. With CONFIG_MODULE_SRCVERSION_ALL the srcversion is a hash of the
@@ -116,17 +130,6 @@ decompress() { # patch file -> stdout
 # a copy beside tree, <tree>.unpatched, so the caller's clean-up of tree's
 # directory takes it too when the build fails. When the srcversions differ,
 # it removes the kept copy of tree the caller names, so it is not used again.
-# check_kernel_srpm refuses a source RPM that is not kernel-<kver>. A
-# signature says who made a file, not which it is: a repository or a mirror
-# can serve any of AlmaLinux's signed source RPMs under the kernel's name,
-# and unpack_kernel_srpm reads its spec. The callers check the signature
-# first.
-check_kernel_srpm() { # file kver
-  local nvr
-  nvr=$(rpm -qp --nosignature --nodigest --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$1") || die "cannot read $1"
-  [[ $nvr == "kernel-$2" ]] || die "$1 is AlmaLinux's $nvr, not kernel-$2"
-}
-
 prove_alma_source() { # tree kernel-build-dir alma-module [kept copy of tree]
   local verify=$1.unpatched want got
   want=$(modinfo -F srcversion "$3") || die "cannot read the srcversion of $3"
@@ -135,9 +138,9 @@ prove_alma_source() { # tree kernel-build-dir alma-module [kept copy of tree]
   log "Building the unpatched module to compare it with AlmaLinux's"
   make -s -C "$2" M="$verify" modules >&2
   got=$(modinfo -F srcversion "$verify/cachefiles.ko")
-  rm -rf "$verify"
+  rm -rf "${verify:?}"
   if [[ -z $want || $got != "$want" ]]; then
-    [[ -z ${4:-} ]] || rm -rf "$4"
+    [[ -z ${4:-} ]] || rm -rf "${4:?}"
     die "fs/cachefiles srcversion $got does not match AlmaLinux's cachefiles.ko ($want): the extracted source differs from what AlmaLinux built"
   fi
   log "srcversion $got matches AlmaLinux's cachefiles.ko"
@@ -150,6 +153,7 @@ apply_patches() { # tree patch...
   local tree=$1 p outside
   shift
   for p; do
+    log "Applying $p"
     outside=$(git apply --numstat "$p" | awk '$3 !~ /^fs\/cachefiles\// {print $3}')
     [[ -z $outside ]] || die "$(basename "$p") changes files outside fs/cachefiles, but only cachefiles.ko is rebuilt: $outside"
     patch -d "$tree" -p1 -F0 -s <"$p" || die "$(basename "$p") does not apply to this kernel's fs/cachefiles"

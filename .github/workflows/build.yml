@@ -347,7 +347,6 @@ jobs:
         run: |
           dnf -y -q install epel-release
           dnf -y -q install rpm-build git-core
-          if [ -n "${ACT:-}" ]; then dnf -y -q module install nodejs:24/minimal; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the package's version counts commits
@@ -369,7 +368,8 @@ jobs:
           version=$(rpm -qp --qf '%{VERSION}' "$rpm")
           next=$(DKMS_VERSION=$((version + 1)) scripts/build-dkms.sh dkms-rpm)
           # What building the package took, which the package must bring itself
-          dnf -y -q remove git-core rpm-build "$(rpm -q --whatprovides 'dnf-command(download)' --qf '%{NAME}')"
+          # (the image has dnf's download plugin in python3-dnf-plugins-core)
+          dnf -y -q remove git-core rpm-build dnf-plugins-core python3-dnf-plugins-core
           DKMS_RPM=$rpm DKMS_SRPM=${rpm%.noarch.rpm}.src.rpm DKMS_RPM_NEXT=$next KMOD_KERNEL=$KVER.x86_64 \
             KMOD_RPM="$(echo kmod-rpm/kmod-cachefiles-"$KVER".x86_64-*.rpm)" tools/dkms.test -ginkgo.v
 

@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,14 +121,16 @@ func failedLogPath(version string) string {
 	return filepath.Join("/var/lib/dkms/cachefiles", version, "build/make.log")
 }
 
-// lastFailedLog returns the log of a failed build of a version, if there is
-// one, for a failure message.
+// lastFailedLog returns, for the failure message of a module dkms did not
+// install, the log of its failed build, or that dkms kept none.
 func lastFailedLog(version string) string {
 	log, err := os.ReadFile(failedLogPath(version))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		return "dkms did not install the module, and kept no log of a failed build"
+	} else if err != nil {
 		return err.Error()
 	}
-	return string(log)
+	return "dkms did not install the module; the log of its failed build:\n" + string(log)
 }
 
 // build has dkms build the module of the package under test for the kernel
