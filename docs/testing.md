@@ -113,7 +113,7 @@ commands in [AGENTS.md](../AGENTS.md#checks).
 
 | Script | Checks |
 |---|---|
-| [make-srpm.sh](../scripts/make-srpm.sh) | The kernel source RPM's AlmaLinux signature. The reconstructed `fs/cachefiles` compiles to AlmaLinux's `srcversion`. Our patches only change `fs/cachefiles` and apply without fuzz. |
+| [make-srpm.sh](../scripts/make-srpm.sh) | The kernel source RPM's AlmaLinux signature, and that each AlmaLinux package it downloads is the one asked for. The reconstructed `fs/cachefiles` compiles to AlmaLinux's `srcversion`. Our patches only change `fs/cachefiles` and apply without fuzz. |
 | [build-rpm.sh](../scripts/build-rpm.sh) | The module's vermagic matches the kernel. Its signature is by the certificate in `keys/` (`sig_key` is its serial, the signer its issuer). Installed next to the real `kernel-core` and `kernel-modules-core`, `modprobe` resolves `cachefiles` to ours, and to AlmaLinux's again without our package. |
 | [publish.sh](../scripts/publish.sh) | Every signature kmod-sign makes is verified against `keys/` before use. Every package in the releases carries a valid signature by our key before the site is built from it. |
 

@@ -138,10 +138,11 @@ again, and the repository will say so; remove the packages
 
 On a schedule, a GitHub Actions workflow
 ([build.yml](.github/workflows/build.yml)) looks for new AlmaLinux kernels.
-For each one it reconstructs the exact source of AlmaLinux's `cachefiles.ko`
-and proves it by comparing `srcversion`, adds the patch, builds the module for
-x86_64 and aarch64, and boots it in a VM with Secure Boot on. Only then does
-it sign the packages, release them on GitHub and regenerate the
+For each one it reconstructs the source of AlmaLinux's `cachefiles.ko` from
+AlmaLinux's signed kernel source, checks by `srcversion` that it is the code
+AlmaLinux built, adds the patch, builds the module for x86_64 and aarch64,
+and boots it in a VM with Secure Boot on. Only then does it sign the
+packages, release them on GitHub and regenerate the
 [repository on GitHub Pages](https://kimsondrup.github.io/almalinux-patch/).
 
 The signing is built so that only code merged to `main` gets a signature,

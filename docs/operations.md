@@ -171,9 +171,9 @@ old plugin, and the next one installs the new kernels.
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| srpm: the patch does not apply | AlmaLinux changed `fs/cachefiles`, maybe with the fix | Check the kernel's changelog. With the fix: [retire](#retiring-the-repository). Otherwise refresh the patch. |
+| srpm: the patch does not apply | AlmaLinux changed `fs/cachefiles`, maybe with the fix | Check the kernel's changelog. With the fix: [retire](#retiring-the-repository). Otherwise refresh the patch; a change within a release is [harder](patch-and-packages.md#one-set-of-patches-per-release). |
 | srpm: `srcversion` differs from AlmaLinux's | The reconstruction misses an AlmaLinux patch or applies one wrongly | Compare make-srpm.sh's patch handling with that kernel's `kernel.spec`. |
-| srpm: signature check of the source RPM fails | A broken or changed download | Rerun; if it persists, do not work around it. |
+| srpm, module or rpm: an AlmaLinux package is not signed by AlmaLinux, or is another package than the one asked for ("is AlmaLinux's ..., not ...") | A broken or changed download, or a mirror serving the wrong file | Rerun; if it persists, do not work around it. |
 | sign: 401 from the signer | No token: the job lacks `id-token: write`, or `SIGNER_URL` is wrong | Check the job's permissions and config.env. |
 | sign or publish: 403 from the signer | The policy refused the job: not `main`, wrong workflow or environment, or another event | The answer says which claim; the signer's log (Cockpit, and Sentry with telemetry) shows all claims. |
 | 502 from the signer | Key Manager refused or failed | The signer's log; check the API key (`setup` reports it) and the key's state. |

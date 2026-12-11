@@ -9,9 +9,9 @@ name: build
 # number (scripts/lib.sh: pkgrel), so the newest kernels are rebuilt with it.
 # Every run redeploys the repository, even with nothing to build, so
 # changes to scripts/publish.sh, keys/ and the kmod-cachefiles package
-# (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*) go out at once, and a
-# site left behind its releases (a failed deploy, a run that published
-# nothing) is made whole by the next scheduled run.
+# (rpm/kmod-cachefiles.spec, rpm/kmod_cachefiles.*, LICENSE) go out at
+# once, and a site left behind its releases (a failed deploy, a run that
+# published nothing) is made whole by the next scheduled run.
 # Every pull request builds and tests the newest kernel for x86_64, signs
 # with throwaway keys and publishes nothing. It has no path filter, so the
 # main ruleset can require the vm job: no change, Renovate's included, merges
@@ -40,7 +40,7 @@ on:
         default: ''
   push:
     branches: [main]
-    paths: [patches/**, rpm/**, scripts/**, keys/**, config.env, .github/workflows/build.yml]
+    paths: [patches/**, rpm/**, scripts/**, keys/**, config.env, LICENSE, .github/workflows/build.yml]
   pull_request:
 
 permissions:

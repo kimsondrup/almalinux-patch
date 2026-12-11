@@ -164,11 +164,13 @@ done
 # The meta package's release is the number of commits to the files it is
 # built from, then the number of kernels it lists, so it changes exactly when
 # the package would; a change to how this loop fills in the template must
-# touch the spec as well. A release already out is taken from its GitHub
+# touch the spec as well. LICENSE is counted beside rpm/LICENSE, the link the
+# spec reads it through: git counts a link's commits by the link, not by the
+# file it points to. A release already out is taken from its GitHub
 # release, kmod-cachefiles-<version>-<release>, instead of being built and
 # signed again.
 url=https://github.com/$GITHUB_REPOSITORY
-meta_commits=$(commits rpm/kmod-cachefiles.spec rpm/kmod_cachefiles.py rpm/kmod_cachefiles.conf rpm/LICENSE)
+meta_commits=$(commits rpm/kmod-cachefiles.spec rpm/kmod_cachefiles.py rpm/kmod_cachefiles.conf rpm/LICENSE LICENSE)
 for dir in "$site"/el*/*/; do
   dir=${dir%/}
   arch=${dir##*/}
